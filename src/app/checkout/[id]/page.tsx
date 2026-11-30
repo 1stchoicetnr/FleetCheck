@@ -1,11 +1,12 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { AppHeader } from "@/components/app-header";
 import { CheckoutAccountBanner } from "@/components/checkout-account-notice";
 import { CHECKOUT_ACCOUNT_MESSAGE } from "@/lib/checkout-account";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { GuidedPhotoCapture, type KnownDamagePrompt } from "@/components/guided-photo-capture";
 import { onFileDamage, reportedDamagePrompts } from "@/lib/on-file-damage";
 import type { KnownDamageItem } from "@/lib/checkout-api";
@@ -42,6 +43,7 @@ import {
 import { submitCheckoutFromDraft } from "@/lib/checkout-outbox";
 import { driverUploadMessage } from "@/lib/delivery-status";
 import { isDriverFixableOutboxError } from "@/lib/checkout-missing";
+import { isOdometerFixableMessage, odometerStartError, parseOdometerInput } from "@/lib/odometer-input";
 import { isGenericDriverName } from "@/lib/driver-name";
 import {
   CheckoutDraft,
@@ -69,6 +71,13 @@ import { InspectionFormSummary } from "@/components/inspection-form-summary";
 import { Check } from "lucide-react";
 import { restoreNaturalOrientation } from "@/lib/orientation";
 import { useCheckoutFeedbackMeta } from "@/components/checkout-feedback";
+
+function odometerLabel(value: string): string {
+  const parsed = parseOdometerInput(value);
+  if (parsed.ok) return `${parsed.miles.toLocaleString("en-US")} mi`;
+  const typed = value.trim();
+  return typed ? `${typed} mi` : "—";
+}
 
 function vehicleFromDraft(draft: CheckoutDraft): SharedVehicle {
   return {
@@ -130,6 +139,10 @@ function CheckoutCapturePage() {
     driverName: string;
     photos: Partial<Record<PhotoAngle, string>>;
   } | null>(null);
+  const [odometerEdit, setOdometerEdit] = useState("");
+  const [odometerFixTried, setOdometerFixTried] = useState(false);
+  const odometerEditFor = useRef("");
+  const odometerOverrideRef = useRef<number | undefined>(undefined);
 
   useCheckoutFeedbackMeta({
     unitId: vehicle?.id,
@@ -138,6 +151,12 @@ function CheckoutCapturePage() {
     pagePhase: completed ? "complete" : phase,
     driverName: draft?.driverName || user?.name,
   });
+
+  useEffect(() => {
+    if (!draft || odometerEditFor.current === draft.id) return;
+    odometerEditFor.current = draft.id;
+    setOdometerEdit(draft.odometer);
+  }, [draft]);
 
   useEffect(() => {
     if (user && !canStartCheckout(user.role)) router.replace("/dashboard");
@@ -405,6 +424,15 @@ function CheckoutCapturePage() {
       setPhase("photos");
       return;
     }
+    const override = odometerOverrideRef.current;
+    odometerOverrideRef.current = undefined;
+    const parsedOdometer = parseOdometerInput(override ?? draft.odometer);
+    if (!parsedOdometer.ok) {
+      setSubmitError(parsedOdometer.message);
+      setSavedOnPhone(false);
+      router.replace(`/checkout/${draft.id}?focus=odometer`);
+      return;
+    }
     setSubmitting(true);
     setSubmitError("");
     setSavedOnPhone(false);
@@ -420,7 +448,7 @@ function CheckoutCapturePage() {
         year: Number(draft.year) || vehicle.year,
         make: draft.make || vehicle.make,
         model: draft.model || vehicle.model,
-        odometer: Number(draft.odometer),
+        odometer: parsedOdometer.miles,
         driverName: user.name,
         driverUserId: user.id,
         dispatcherName: draft.dispatcherName,
@@ -467,6 +495,7 @@ function CheckoutCapturePage() {
     required,
     photosReady,
     closeUpGap,
+    router,
   ]);
 
   if (loading || !draft || (!vehicle && !loadError)) {
@@ -488,6 +517,32 @@ function CheckoutCapturePage() {
         </p>
       </div>
     );
+  }
+
+  const openDraft = draft;
+  const odometerProblem =
+    isOdometerFixableMessage(submitError) || !parseOdometerInput(openDraft.odometer).ok;
+  const showOdometerFix = searchParams.get("focus") === "odometer" || !parseOdometerInput(openDraft.odometer).ok;
+
+  async function saveFixedOdometer() {
+    const parsed = parseOdometerInput(odometerEdit);
+    if (!parsed.ok) {
+      setOdometerFixTried(true);
+      return;
+    }
+    const next: CheckoutDraft = {
+      ...openDraft,
+      odometer: String(parsed.miles),
+      updatedAt: new Date().toISOString(),
+    };
+    setDraft(next);
+    await saveCheckoutDraft(next);
+    if (!signatureDataUrl) {
+      router.replace(`/checkout/${openDraft.id}`);
+      return;
+    }
+    odometerOverrideRef.current = parsed.miles;
+    await handleSubmit();
   }
 
   if (savedOnPhone && !completed) {
@@ -512,7 +567,19 @@ function CheckoutCapturePage() {
             </p>
             {submitError && <p className="text-sm font-medium">{submitError}</p>}
             {needsFix && (
-              <Button size="lg" className="w-full" onClick={() => setSavedOnPhone(false)}>
+              <Button
+                size="lg"
+                className="w-full"
+                type="button"
+                onClick={() => {
+                  setSavedOnPhone(false);
+                  if (!odometerProblem) return;
+                  router.replace(`/checkout/${draft.id}?focus=odometer`);
+                  window.setTimeout(() => {
+                    document.getElementById("odometer-fix")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }, 50);
+                }}
+              >
                 Fix this check
               </Button>
             )}
@@ -600,7 +667,7 @@ function CheckoutCapturePage() {
           </p>
           <p className="text-gray-600">
             {draft.year} {draft.make} {draft.model} ·{" "}
-            {Number(draft.odometer).toLocaleString()} mi
+            {odometerLabel(draft.odometer)}
           </p>
           <p className="text-gray-500">
             Date {formatDateOnly(new Date().toISOString())}{" "}
@@ -617,6 +684,35 @@ function CheckoutCapturePage() {
             {powertrain === "ev" ? "EV — oil/fuel N/A" : "Gas — oil/fuel required"}
           </p>
         </div>
+
+        {showOdometerFix && (
+          <section id="odometer-fix" className="bg-white rounded-2xl border-2 border-amber-500 p-4 space-y-3">
+            <h3 className="text-base font-bold text-gray-900">Odometer</h3>
+            <p className="text-sm text-gray-700">
+              Enter the whole mileage from the dash. This sends the same check again and does not create a second report.
+            </p>
+            <Input
+              id="odometer-fix-input"
+              label="Odometer start"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              autoFocus
+              value={odometerEdit}
+              onChange={(e) => setOdometerEdit(e.target.value)}
+              error={odometerStartError(odometerEdit, odometerFixTried)}
+            />
+            <Button
+              size="lg"
+              className="w-full"
+              type="button"
+              onClick={() => void saveFixedOdometer()}
+              disabled={submitting}
+            >
+              {submitting ? "Sending…" : signatureDataUrl ? "Save and send" : "Save odometer"}
+            </Button>
+          </section>
+        )}
 
         <div className="checkout-phase-tabs flex gap-2">
           <Button
@@ -679,7 +775,7 @@ function CheckoutCapturePage() {
                 </button>
               </div>
               <p>{company?.name ?? "Company"} · {formatUnitLabel(vehicle.unitNumber, vehicle.plate)}</p>
-              <p>{draft.year} {draft.make} {draft.model} · {Number(draft.odometer).toLocaleString()} mi</p>
+              <p>{draft.year} {draft.make} {draft.model} · {odometerLabel(draft.odometer)}</p>
               <p>
                 {draft.type === "check_in" ? "Check in" : "Check out"} · {draft.driverName || user?.name || "Driver"}
                 {draft.dispatcherName.trim() ? ` · Dispatcher ${draft.dispatcherName}` : ""}

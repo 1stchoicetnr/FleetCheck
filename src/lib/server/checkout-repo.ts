@@ -16,6 +16,7 @@ import {
   sentBlockedByMissingPhotos,
   slackAlreadyHasCheckout,
 } from "@/lib/checkout-completion";
+import { odometerForStorage } from "@/lib/odometer-input";
 import { displayPlate, generateId } from "@/lib/utils";
 import {
   CheckoutReport,
@@ -815,6 +816,7 @@ export async function createReport(
     console.log(`[checkout-create] key=${input.idempotencyKey} result=replay report=${replay.id}`);
     return replay;
   }
+  input = { ...input, odometer: odometerForStorage(input.odometer) };
   await assertFleet(mode, orgId, input.companyId);
   const now = new Date().toISOString();
   let vehicle =

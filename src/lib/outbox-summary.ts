@@ -1,6 +1,7 @@
 import type { CheckoutOutboxItem } from "./checkout-idempotency";
-import { isDriverFixableOutboxError, notSentValidationMessage } from "./checkout-missing";
+import { checkoutFixHref, notSentValidationMessage } from "./checkout-missing";
 import { previousDayOutboxMessage } from "./checkout-draft-day";
+import { ODOMETER_FIX_COPY, outboxOdometerNeedsFix } from "./odometer-input";
 import { isPhotoWindowClosedError } from "./photo-window";
 
 export type OutboxProblemKind = "waiting" | "sign-in" | "office" | "error";
@@ -40,6 +41,9 @@ export function outboxProblem(
   }
   const message = item.lastError ?? "";
   if (!message) return { kind: "waiting", text: "Waiting to upload." };
+  if (outboxOdometerNeedsFix(message, item.odometer)) {
+    return { kind: "office", text: notSentValidationMessage(message) ?? ODOMETER_FIX_COPY };
+  }
   if (isPhotoWindowClosedError(message)) {
     return {
       kind: "office",
@@ -99,7 +103,7 @@ export function outboxLines(
         kind: problem.kind,
         canClear: office,
         previousDayNote,
-        fixHref: isDriverFixableOutboxError(item.lastError) ? `/checkout/${item.draftId}` : undefined,
+        fixHref: checkoutFixHref(item.draftId, item.lastError, item.odometer),
       };
     });
 }

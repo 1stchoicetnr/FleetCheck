@@ -16,6 +16,7 @@ import {
   OutboxPhoto,
   outboxPhoto,
   releaseOutboxForRetry,
+  replacedOutboxIds,
 } from "./checkout-idempotency";
 import { loadServerReportsForOutbox, removeSentOutboxItems } from "./checkout-reconcile";
 import {
@@ -256,6 +257,10 @@ export async function submitCheckoutFromDraft(input: {
 
   const now = new Date().toISOString();
   const key = idempotencyKeyForCheck(input.draftId, input.signedAt);
+  const queued = await listCheckoutOutbox();
+  for (const staleId of replacedOutboxIds(queued, input.draftId, key)) {
+    await deleteCheckoutOutboxItem(staleId);
+  }
   const next: CheckoutOutboxItem = {
     id: key,
     draftId: input.draftId,

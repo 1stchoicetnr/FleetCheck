@@ -263,6 +263,33 @@ test("same-day resume still works", () => {
   assert.equal(draftIsPreviousPacificDay(late, justAfterMidnight), true);
 });
 
+test("editing a check that is still waiting keeps that draft and its signature", () => {
+  const signedAt = "2026-11-26T15:10:00.000Z";
+  const today = {
+    id: BASE_ID,
+    updatedAt: "2026-11-26T15:00:00.000Z",
+    signedAt,
+    photos: { front: "data:image/jpeg;base64,today" },
+    signatureDataUrl: "data:image/png;base64,sig",
+  };
+  const choice = chooseCheckoutDraft({
+    baseId: BASE_ID,
+    drafts: [today],
+    waitingDraftIds: [BASE_ID],
+    now: THIS_MORNING,
+    editingId: BASE_ID,
+  });
+  assert.equal(choice.id, BASE_ID);
+  assert.equal(choice.reuseContent, true);
+  const carried = draftContentToCarry(today, choice.reuseContent);
+  assert.equal(carried.signedAt, signedAt);
+  assert.equal(carried.signatureDataUrl, today.signatureDataUrl);
+  assert.equal(
+    idempotencyKeyForCheck(choice.id, carried.signedAt),
+    idempotencyKeyForCheck(BASE_ID, signedAt)
+  );
+});
+
 test("the previous-day copy appears", () => {
   const item = queued({ unitNumber: "#8" });
   assert.equal(previousDayOutboxMessage(item, THIS_MORNING), YESTERDAY_COPY);
