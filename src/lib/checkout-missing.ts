@@ -1,3 +1,5 @@
+import { isOdometerFixableMessage, outboxOdometerNeedsFix, parseOdometerInput, ODOMETER_FIX_COPY } from "./odometer-input";
+
 /** Fields the create route refuses to store a checkout without. */
 export interface CheckoutCreateFields {
   companyId?: unknown;
@@ -23,7 +25,8 @@ const REQUIRED: Array<{ key: keyof CheckoutCreateFields; label: string; numeric?
   { key: "odometer", label: "odometer", numeric: true },
 ];
 
-function fieldPresent(value: unknown, numeric: boolean): boolean {
+function fieldPresent(value: unknown, numeric: boolean, key: keyof CheckoutCreateFields): boolean {
+  if (key === "odometer") return parseOdometerInput(value).ok;
   if (numeric) {
     if (value == null || value === "") return false;
     const n = typeof value === "number" ? value : Number(value);
@@ -35,7 +38,7 @@ function fieldPresent(value: unknown, numeric: boolean): boolean {
 
 /** Human labels for create fields the server would reject. Empty when the body is complete. */
 export function missingCheckoutFieldLabels(body: CheckoutCreateFields): string[] {
-  return REQUIRED.filter((field) => !fieldPresent(body[field.key], Boolean(field.numeric))).map(
+  return REQUIRED.filter((field) => !fieldPresent(body[field.key], Boolean(field.numeric), field.key)).map(
     (field) => field.label
   );
 }
@@ -57,6 +60,8 @@ export function readCheckoutCreateFields(
   body: CheckoutCreateFields
 ): PresentCheckoutCreateFields | null {
   if (missingCheckoutFieldLabels(body).length > 0) return null;
+  const parsedOdometer = parseOdometerInput(body.odometer);
+  if (!parsedOdometer.ok) return null;
   return {
     companyId: String(body.companyId).trim(),
     vehicleId: String(body.vehicleId).trim(),
@@ -66,7 +71,7 @@ export function readCheckoutCreateFields(
     driverName: String(body.driverName).trim(),
     dispatcherName: String(body.dispatcherName).trim(),
     year: Number(body.year),
-    odometer: Number(body.odometer),
+    odometer: parsedOdometer.miles,
   };
 }
 
@@ -97,7 +102,19 @@ export function notSentValidationMessage(message: string | undefined): string | 
   if (/signature/i.test(text)) {
     return "Not sent. Here's what's missing: the signature. Open the check and sign it.";
   }
+  if (isOdometerFixableMessage(text)) return ODOMETER_FIX_COPY;
   return null;
+}
+
+/** Where Fix this check goes. A bad odometer opens that field on the same check. */
+export function checkoutFixHref(
+  draftId: string,
+  message: string | undefined,
+  odometer?: unknown
+): string | undefined {
+  if (outboxOdometerNeedsFix(message, odometer)) return `/checkout/${draftId}?focus=odometer`;
+  if (isDriverFixableOutboxError(message)) return `/checkout/${draftId}`;
+  return undefined;
 }
 
 /** True when the driver should open the check and fix it, not just tap Retry. */

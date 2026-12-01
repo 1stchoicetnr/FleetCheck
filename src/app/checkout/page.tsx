@@ -57,6 +57,7 @@ import {
   getLastVehicleId,
   saveLastVehicleId,
 } from "@/lib/checkout-prefs";
+import { odometerStartError, parseOdometerInput } from "@/lib/odometer-input";
 import { odometerWarning } from "@/lib/odometer-prefill";
 import { isGenericDriverName } from "@/lib/driver-name";
 import { unitsForCompany } from "@/lib/unit-counts";
@@ -336,8 +337,9 @@ function CheckoutStartPage() {
       setError(OUT_OF_SERVICE_MESSAGE);
       return;
     }
+    const parsedOdometer = parseOdometerInput(odometer);
     const fieldErrors: string[] = [];
-    if (!odometer.trim() || isNaN(Number(odometer))) fieldErrors.push("odometer");
+    if (!parsedOdometer.ok) fieldErrors.push("odometer");
     if (isGenericDriverName(user.name)) fieldErrors.push("driverName");
     if (inferredPowertrain !== "ev" && !fuelGauge) fieldErrors.push("fuelGauge");
     if (!year.trim() || !make.trim() || !model.trim()) {
@@ -345,7 +347,7 @@ function CheckoutStartPage() {
     }
     if (addingUnit && allowDriverAdd && !newPlate.trim()) fieldErrors.push("newPlate");
     if (!addingUnit && !vehicleId) fieldErrors.push("vehicleId");
-    if (fieldErrors.length) {
+    if (fieldErrors.length || !parsedOdometer.ok) {
       setShowErrors(true);
       setError("Fill the highlighted fields.");
       return;
@@ -459,7 +461,7 @@ function CheckoutStartPage() {
         driverId: user.id,
         driverName: user.name.trim(),
         dispatcherName: dispatcherName.trim(),
-        odometer: odometer.trim(),
+        odometer: String(parsedOdometer.miles),
         year: year.trim(),
         make: make.trim(),
         model: model.trim(),
@@ -487,6 +489,11 @@ function CheckoutStartPage() {
       setStarting(false);
     }
   };
+
+  const enteredOdometer = parseOdometerInput(odometer);
+  const lowOdometerWarning = enteredOdometer.ok
+    ? odometerWarning(enteredOdometer.miles, selected?.lastMileage)
+    : null;
 
   if (loading) {
     return (
@@ -720,21 +727,19 @@ function CheckoutStartPage() {
               </div>
 
               <Input
+                id="odometer-start"
                 label="Odometer start"
-                type="number"
+                type="text"
                 inputMode="numeric"
+                autoComplete="off"
                 value={odometer}
                 onChange={(e) => setOdometer(e.target.value)}
-                error={
-                  showErrors && (!odometer.trim() || isNaN(Number(odometer)))
-                    ? "Enter the odometer reading."
-                    : undefined
-                }
-                hint="Type the mileage on the dash. It is not copied from the last check."
+                error={odometerStartError(odometer, showErrors)}
+                hint="Type the mileage on the dash as a whole number. It is not copied from the last check."
               />
-              {odometer.trim() && !isNaN(Number(odometer)) && odometerWarning(Number(odometer), selected?.lastMileage) && (
+              {lowOdometerWarning && (
                 <p className="text-sm font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                  {odometerWarning(Number(odometer), selected?.lastMileage)}
+                  {lowOdometerWarning}
                 </p>
               )}
               {inferredPowertrain !== "ev" && (

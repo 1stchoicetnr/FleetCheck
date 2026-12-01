@@ -1,6 +1,7 @@
 import type { CheckoutInspectionForm } from "./inspection-form";
 import type { CheckoutReport, CheckoutType, PhotoAngle } from "./types";
 import type { PhotoQualityOverride } from "./photo-override";
+import { ODOMETER_SERVER_MESSAGE, parseOdometerInput } from "./odometer-input";
 import { isPhotoWindowClosedError } from "./photo-window";
 
 /** Client key sent with a check so a retry returns the original row. */
@@ -140,6 +141,18 @@ export function idempotencyKeyForDraft(draftId: string): string {
  */
 export function idempotencyKeyForCheck(draftId: string, signedAt?: string): string {
   return idempotencyKeyForDraft(signedAt ? `${draftId}|${signedAt}` : draftId);
+}
+
+/**
+ * Outbox rows for this draft that a new submit replaces. A corrected check keeps
+ * its key. A new signature time gets a new key, and the stuck copy must not stay.
+ */
+export function replacedOutboxIds(
+  items: Array<{ id: string; draftId: string }>,
+  draftId: string,
+  nextId: string
+): string[] {
+  return items.filter((item) => item.draftId === draftId && item.id !== nextId).map((item) => item.id);
 }
 
 /**
@@ -339,6 +352,15 @@ export async function deliverOutboxItem(
   let report: CheckoutReport | undefined;
   try {
     if (!current.serverReportId) {
+      if (!parseOdometerInput(current.odometer).ok) {
+        const failed = scheduleOutboxFailure(
+          current,
+          Object.assign(new Error(ODOMETER_SERVER_MESSAGE), { status: 400 }),
+          now
+        );
+        await save(failed);
+        return { done: false, item: failed };
+      }
       report = await transport.create(current);
       current = { ...current, serverReportId: report.id, lastError: undefined };
       await save(current);

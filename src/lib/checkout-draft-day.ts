@@ -151,10 +151,15 @@ export function chooseCheckoutDraft(input: {
   });
 
   // Edit header can change the unit. Photos stay with the unit that took them.
+  // Fixing a check that is still waiting keeps that draft, including its signature,
+  // so the corrected odometer resends under the same key.
   const editingId =
     input.editingId && draftIdBelongsToBase(input.editingId, input.baseId) ? input.editingId : undefined;
   if (editingId) {
     const edited = input.drafts.find((draft) => draft.id === editingId) ?? null;
+    if (edited && !draftIsPreviousPacificDay(edited, now)) {
+      return finish({ id: editingId, reuseContent: true, deleteDraftIds });
+    }
     const same = reusableToday(edited, editingId, waiting, datedId, now, deleteDraftIds);
     if (same) return finish(same);
     return finish({

@@ -32,6 +32,7 @@ import {
   missingCheckoutFieldsError,
   readCheckoutCreateFields,
 } from "@/lib/checkout-missing";
+import { serverOdometerError } from "@/lib/odometer-input";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -120,6 +121,13 @@ export async function POST(req: NextRequest) {
       capturedAt?: string;
     };
     if (typeof body.idempotencyKey === "string") ctx.reportId = `key:${body.idempotencyKey}`;
+    const odometerError = serverOdometerError(body.odometer);
+    if (odometerError) {
+      console.log(
+        `[api-4xx] status=400 route=create report=key:${body.idempotencyKey ?? "none"} user=${auth.userId} error="${odometerError}"`
+      );
+      return NextResponse.json({ error: odometerError }, { status: 400 });
+    }
     const fields = readCheckoutCreateFields(body);
     if (!fields) {
       const missing = missingCheckoutFieldLabels(body);

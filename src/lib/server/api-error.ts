@@ -5,6 +5,7 @@ import { OfficeAuthError } from "./office-pin";
 import { SharedBackendError } from "./checkout-repo";
 import { PhotoValidationError } from "./photo-store";
 import { formatClientErrorLog, type ApiErrorContext } from "@/lib/api-log";
+import { driverSafeCreateError, isIntegerSyntaxDbError } from "@/lib/odometer-input";
 
 export type { ApiErrorContext };
 
@@ -22,6 +23,20 @@ export function errorResponse(
   fallback: string,
   ctx?: ApiErrorContext
 ): NextResponse {
+  const safe = driverSafeCreateError(err, fallback);
+  if (safe) {
+    if (isIntegerSyntaxDbError(err)) {
+      console.error(
+        `[api] ${fallback}:${ctx?.reportId ? ` report=${ctx.reportId}` : ""}${
+          ctx?.userId ? ` user=${ctx.userId}` : ""
+        } integer syntax blocked`,
+        err
+      );
+    } else {
+      console.log(formatClientErrorLog(safe.status, safe.error, ctx));
+    }
+    return NextResponse.json({ error: safe.error }, { status: safe.status });
+  }
   if (
     err instanceof OfficeAuthError ||
     err instanceof AuthError ||

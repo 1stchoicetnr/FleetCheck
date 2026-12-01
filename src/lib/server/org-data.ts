@@ -1,4 +1,5 @@
 import { RAD_CAB_COMPANY_ID } from "../company-rules";
+import { odometerForStorage } from "../odometer-input";
 import { parseKnownDamageList } from "../known-damage";
 import { mergeRadCabKnownSeed } from "../rad-cab-known-seed";
 import type { RepairDigestItem } from "../repair-digest";
@@ -746,6 +747,7 @@ export async function upsertReport(
     driverUserId?: string | null;
   }
 ) {
+  const odometer = odometerForStorage(report.odometer);
   await assertFleetInOrg(db, orgId, report.companyId);
   const rows = await db.query(
     `INSERT INTO checkout_reports (
@@ -792,7 +794,7 @@ export async function upsertReport(
       report.year,
       report.make,
       report.model,
-      report.odometer,
+      odometer,
       report.driverName,
       report.dispatcherName,
       report.type,

@@ -17,6 +17,7 @@ import {
   releaseOutboxForRetry,
   isUniqueViolation,
   mergeOutboxAttempt,
+  replacedOutboxIds,
   pendingOutboxPhotos,
   photoToken,
   scheduleOutboxFailure,
@@ -124,6 +125,21 @@ test("uploaded photos are not sent again unless the photo changed", () => {
   assert.deepEqual(
     pendingOutboxPhotos(item).map((photo) => photo.angle),
     ["front", "rear"]
+  );
+});
+
+test("a new signature key drops the stuck copy of the same check", () => {
+  assert.deepEqual(
+    replacedOutboxIds(
+      [
+        { id: "chk-old-signature", draftId: "draft-unit-02" },
+        { id: "chk-new-signature", draftId: "draft-unit-02" },
+        { id: "chk-other-unit", draftId: "draft-unit-11" },
+      ],
+      "draft-unit-02",
+      "chk-new-signature"
+    ),
+    ["chk-old-signature"]
   );
 });
 
