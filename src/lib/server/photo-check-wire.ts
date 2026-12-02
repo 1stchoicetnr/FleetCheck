@@ -3,7 +3,8 @@ import { onFileDamage } from "@/lib/on-file-damage";
 import { cleanPhotoCheckSettings, pacificMonthStart, type PhotoCheckResult } from "@/lib/photo-check";
 import { priorPhotoCheckDecisions, suppressPhotoFindings } from "@/lib/photo-check-on-file";
 import type { CheckoutReport, PhotoAngle } from "@/lib/types";
-import { blobAccessKind, readStoredPhotoBytes } from "./photo-store";
+import { createPhotoSession } from "../photo-bytes";
+import { blobAccessKind } from "./photo-store";
 import { gatewayToken, runPhotoCheck } from "./photo-check-run";
 import { sharedBackendMode } from "./shared-config";
 import type { SharedOfficeAlert } from "./shared-types";
@@ -30,13 +31,6 @@ export async function photoCheckSpend(orgId: string): Promise<{ spend: number; c
   return { spend, calls };
 }
 
-async function storedToDataUrl(stored: string): Promise<string> {
-  if (stored.startsWith("data:")) return stored;
-  if (!blobAccessKind(stored)) throw new Error("not a stored photo");
-  const loaded = await readStoredPhotoBytes(stored);
-  return `data:${loaded.contentType || "image/jpeg"};base64,${Buffer.from(loaded.bytes).toString("base64")}`;
-}
-
 async function checkNow(orgId: string, reportId: string): Promise<void> {
   const repo = await import("./checkout-repo");
   const settings = cleanPhotoCheckSettings((await repo.getPublicCompanySettings(orgId)).photoCheck);
@@ -44,6 +38,18 @@ async function checkNow(orgId: string, reportId: string): Promise<void> {
   // Fresh copy: slots that already have a result are skipped.
   const report = await repo.getReport(orgId, reportId);
   if (!report) return;
+  const session = createPhotoSession();
+  const angleOf = new Map(report.photos.filter((photo) => photo.dataUrl).map((photo) => [photo.dataUrl, photo.angle]));
+  const storedToDataUrl = async (stored: string): Promise<string> => {
+    if (stored.startsWith("data:")) return stored;
+    if (!blobAccessKind(stored)) throw new Error("not a stored photo");
+    const loaded = await session.load({
+      reportId,
+      angle: angleOf.get(stored) ?? "photo",
+      stored,
+    });
+    return `data:${loaded.contentType || "image/jpeg"};base64,${Buffer.from(loaded.bytes).toString("base64")}`;
+  };
   const history = (await repo.listVehicleReports(orgId, report.vehicleId).catch(() => [] as CheckoutReport[])).filter(
     (item) => item.vehicleId === report.vehicleId
   );

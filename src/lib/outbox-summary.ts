@@ -2,9 +2,10 @@ import type { CheckoutOutboxItem } from "./checkout-idempotency";
 import { checkoutFixHref, notSentValidationMessage } from "./checkout-missing";
 import { previousDayOutboxMessage } from "./checkout-draft-day";
 import { ODOMETER_FIX_COPY, outboxOdometerNeedsFix } from "./odometer-input";
+import { isPhotoStorageDownMessage, PHOTO_STORAGE_DRIVER_COPY } from "./photo-storage-down";
 import { isPhotoWindowClosedError } from "./photo-window";
 
-export type OutboxProblemKind = "waiting" | "sign-in" | "office" | "error";
+export type OutboxProblemKind = "waiting" | "sign-in" | "office" | "storage" | "error";
 
 export interface OutboxLine {
   id: string;
@@ -41,6 +42,9 @@ export function outboxProblem(
   }
   const message = item.lastError ?? "";
   if (!message) return { kind: "waiting", text: "Waiting to upload." };
+  if (isPhotoStorageDownMessage(message)) {
+    return { kind: "storage", text: PHOTO_STORAGE_DRIVER_COPY };
+  }
   if (outboxOdometerNeedsFix(message, item.odometer)) {
     return { kind: "office", text: notSentValidationMessage(message) ?? ODOMETER_FIX_COPY };
   }
@@ -112,6 +116,7 @@ export function outboxLines(
 export function outboxHeadline(lines: OutboxLine[], online: boolean): string {
   if (lines.some((line) => line.kind === "sign-in")) return "Sign in to finish uploading.";
   if (!online) return "This check didn't finish uploading. It stays on this phone until there is a signal.";
+  if (lines.length > 0 && lines.every((line) => line.kind === "storage")) return PHOTO_STORAGE_DRIVER_COPY;
   const notes = lines
     .map((line) => line.previousDayNote)
     .filter((note): note is string => Boolean(note));

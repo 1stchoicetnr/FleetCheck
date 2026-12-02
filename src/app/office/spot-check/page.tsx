@@ -7,6 +7,7 @@ import { AppHeader } from "@/components/app-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { OfficePinGate } from "@/components/office-pin-gate";
+import { OfficePhotoThumb, PhotoLightbox } from "@/components/photo-lightbox";
 import { useAuth } from "@/hooks/use-auth";
 import { canManageOfficeRecords, canReviewCheckout } from "@/lib/fleet-config";
 import { fetchSpotCheck, reviewDamageAnswer, type SpotCheckItem } from "@/lib/checkout-api";
@@ -24,6 +25,7 @@ export default function SpotCheckPage() {
   const [error, setError] = useState("");
   const [officeReady, setOfficeReady] = useState(false);
   const [busy, setBusy] = useState("");
+  const [openPhoto, setOpenPhoto] = useState<{ src: string; label: string } | null>(null);
   const markOfficeUnlocked = useCallback(() => setOfficeReady(true), []);
 
   useEffect(() => {
@@ -86,8 +88,11 @@ export default function SpotCheckPage() {
                         <figure key={cell.caption} className="min-w-0">
                           <div className="aspect-video overflow-hidden rounded-lg border border-gray-200 bg-gray-50">
                             {cell.src ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={cell.src} alt={cell.caption} className="h-full w-full object-cover" loading="lazy" />
+                              <OfficePhotoThumb
+                                src={cell.src}
+                                label={cell.caption}
+                                onOpen={() => setOpenPhoto({ src: cell.src, label: cell.caption })}
+                              />
                             ) : (
                               <div className="flex h-full items-center justify-center text-xs text-gray-400">No photo</div>
                             )}
@@ -127,6 +132,12 @@ export default function SpotCheckPage() {
             })
           )}
         </div>
+        <PhotoLightbox
+          photos={openPhoto ? [{ id: "spot", src: openPhoto.src, label: openPhoto.label }] : []}
+          index={openPhoto ? 0 : null}
+          onClose={() => setOpenPhoto(null)}
+          onIndexChange={() => undefined}
+        />
       </OfficePinGate>
     </div>
   );

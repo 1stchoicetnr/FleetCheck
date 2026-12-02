@@ -11,6 +11,7 @@ import {
   pairsForClient,
 } from "./damage-before-after.ts";
 import { insertAlert, listAlerts, setAlertsRead, type OrgDb } from "./server/org-data.ts";
+import { clientPhotoSrc } from "./photo-url.ts";
 
 const fmt = (iso: string) => iso.slice(0, 10);
 
@@ -103,8 +104,14 @@ test("before is the latest earlier check that has that slot; later checks never 
   assert.equal(pair.before?.reportId, "nov18");
   assert.equal(pair.before?.driverName, "Amber");
   // Browser addresses go through the signed-in photo route, never the blob URL.
-  assert.equal(pair.before?.src, "/api/checkout-reports/nov18/photos/front");
-  assert.equal(pair.after?.src, "/api/checkout-reports/nov20/photos/front");
+  assert.equal(
+    pair.before?.src,
+    clientPhotoSrc("nov18", "front", "https://x.private.blob.vercel-storage.com/n18-front.jpg")
+  );
+  assert.equal(
+    pair.after?.src,
+    clientPhotoSrc("nov20", "front", "https://x.private.blob.vercel-storage.com/n20-front.jpg")
+  );
   assert.equal(pair.before?.stored, "https://x.private.blob.vercel-storage.com/n18-front.jpg");
   const [clientPair] = pairsForClient([pair]);
   assert.equal(clientPair.before?.stored, undefined);

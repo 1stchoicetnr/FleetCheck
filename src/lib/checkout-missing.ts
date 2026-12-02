@@ -1,4 +1,5 @@
 import { isOdometerFixableMessage, outboxOdometerNeedsFix, parseOdometerInput, ODOMETER_FIX_COPY } from "./odometer-input";
+import { isPhotoStorageDownMessage } from "./photo-storage-down";
 
 /** Fields the create route refuses to store a checkout without. */
 export interface CheckoutCreateFields {
@@ -87,6 +88,7 @@ export function missingCheckoutFieldsError(labels: string[]): string {
  * something the driver can fix on the check.
  */
 export function notSentValidationMessage(message: string | undefined): string | null {
+  if (isPhotoStorageDownMessage(message)) return null;
   const text = (message ?? "").trim();
   if (!text) return null;
   const missing = /^Missing required checkout fields(?::\s*(.*))?$/i.exec(text);
@@ -112,6 +114,7 @@ export function checkoutFixHref(
   message: string | undefined,
   odometer?: unknown
 ): string | undefined {
+  if (isPhotoStorageDownMessage(message)) return undefined;
   if (outboxOdometerNeedsFix(message, odometer)) return `/checkout/${draftId}?focus=odometer`;
   if (isDriverFixableOutboxError(message)) return `/checkout/${draftId}`;
   return undefined;
@@ -119,6 +122,7 @@ export function checkoutFixHref(
 
 /** True when the driver should open the check and fix it, not just tap Retry. */
 export function isDriverFixableOutboxError(message: string | undefined): boolean {
+  if (isPhotoStorageDownMessage(message)) return false;
   if (notSentValidationMessage(message)) return true;
   return (message ?? "").startsWith("Not sent. Here's what's missing");
 }

@@ -2,6 +2,7 @@ import type { CheckoutInspectionForm } from "./inspection-form";
 import type { CheckoutReport, CheckoutType, PhotoAngle } from "./types";
 import type { PhotoQualityOverride } from "./photo-override";
 import { ODOMETER_SERVER_MESSAGE, parseOdometerInput } from "./odometer-input";
+import { isPhotoStorageDownMessage } from "./photo-storage-down";
 import { isPhotoWindowClosedError } from "./photo-window";
 
 /** Client key sent with a check so a retry returns the original row. */
@@ -29,6 +30,8 @@ export function alreadyUploadReady(dataUrl: string): boolean {
 
 /** Short waits so a phone that still has signal posts within a minute or two, not a quarter hour. */
 const BACKOFF_MS = [5_000, 10_000, 20_000, 30_000, 60_000];
+/** Blob is down. Wait a few minutes so phones do not hammer a suspended store. */
+export const STORAGE_DOWN_BACKOFF_MS = [3 * 60_000, 5 * 60_000, 10 * 60_000];
 const PERMANENT_DELAY_MS = 24 * 60 * 60 * 1000;
 
 export interface OutboxPhoto {
@@ -251,8 +254,16 @@ export function outboxIsDue(item: CheckoutOutboxItem, now: number): boolean {
   return !Number.isFinite(at) || at <= now;
 }
 
-export function failureDelay(previousAttempts: number, permanent: boolean): number {
+export function failureDelay(
+  previousAttempts: number,
+  permanent: boolean,
+  storageDown = false
+): number {
   if (permanent) return PERMANENT_DELAY_MS;
+  if (storageDown) {
+    const index = Math.min(Math.max(previousAttempts, 0), STORAGE_DOWN_BACKOFF_MS.length - 1);
+    return STORAGE_DOWN_BACKOFF_MS[index];
+  }
   const index = Math.min(Math.max(previousAttempts, 0), BACKOFF_MS.length - 1);
   return BACKOFF_MS[index];
 }
@@ -261,6 +272,7 @@ export function isPermanentOutboxError(
   status: number | undefined,
   message: string
 ): boolean {
+  if (isPhotoStorageDownMessage(message)) return false;
   if (status === 401 || status === 408 || status === 429) return false;
   if (message.includes("Sign in first")) return false;
   // Photos can still be landing. Keep trying instead of stopping the phone.
@@ -289,8 +301,9 @@ export function scheduleOutboxFailure(
   now: number
 ): CheckoutOutboxItem {
   const message = err instanceof Error ? err.message : "Upload failed";
-  const permanent = isPermanentOutboxError(errorStatus(err), message);
-  const delay = failureDelay(item.attempts, permanent);
+  const storageDown = isPhotoStorageDownMessage(message);
+  const permanent = !storageDown && isPermanentOutboxError(errorStatus(err), message);
+  const delay = failureDelay(item.attempts, permanent, storageDown);
   return {
     ...item,
     attempts: item.attempts + 1,

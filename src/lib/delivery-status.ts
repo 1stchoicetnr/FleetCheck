@@ -1,4 +1,5 @@
 import { notSentValidationMessage } from "./checkout-missing";
+import { isPhotoStorageDownMessage, PHOTO_STORAGE_DRIVER_COPY } from "./photo-storage-down";
 
 /** Reports created before this were already in Office. They count as sent. */
 export const HISTORICAL_SENT_BEFORE = "2026-10-20T19:45:00.000Z";
@@ -49,6 +50,7 @@ export function deliveryView(input: {
 
 /** Plain text for a driver when sending stops. */
 export function driverUploadMessage(message: string): string {
+  if (isPhotoStorageDownMessage(message)) return PHOTO_STORAGE_DRIVER_COPY;
   const validation = notSentValidationMessage(message);
   if (validation) return validation;
   if (/needs its photos/i.test(message)) {
