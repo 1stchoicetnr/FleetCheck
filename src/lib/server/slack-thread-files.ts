@@ -5,7 +5,8 @@ import {
 } from "../slack-files";
 import type { SlackBinaryFile } from "../slack-upload";
 import type { CheckoutReport, PhotoStep } from "../types";
-import { blobAccessKind, readStoredPhotoBytes } from "./photo-store";
+import { createPhotoSession } from "../photo-bytes";
+import { blobAccessKind, type StoredPhotoBytes } from "./photo-store";
 import { checkoutReportPdfBytes } from "./pdf-runtime";
 
 function extension(contentType: string): string {
@@ -39,12 +40,15 @@ async function loadRemote(url: string): Promise<{ bytes: Uint8Array; contentType
   return { bytes: new Uint8Array(await response.arrayBuffer()), contentType };
 }
 
-async function loadPhoto(src: string): Promise<{ bytes: Uint8Array; contentType: string }> {
+async function loadPhoto(
+  src: string,
+  readBlob: (src: string) => Promise<StoredPhotoBytes>
+): Promise<{ bytes: Uint8Array; contentType: string }> {
   const inline = dataUrlBytes(src);
   if (inline) return inline;
   if (blobAccessKind(src)) {
     try {
-      return await readStoredPhotoBytes(src);
+      return await readBlob(src);
     } catch (err) {
       const name = err instanceof Error ? err.name : "";
       if (name === "TimeoutError" || name === "AbortError") throw new SlackDeliveryError("timeout");
@@ -64,21 +68,35 @@ function withExtension(file: SlackThreadFile, contentType: string): string {
 export async function loadCheckoutThreadFiles(
   report: CheckoutReport,
   keys: string[],
-  steps?: PhotoStep[]
+  steps?: PhotoStep[],
+  io?: {
+    readPhoto?: (url: string) => Promise<StoredPhotoBytes>;
+    cache?: null;
+  }
 ): Promise<SlackBinaryFile[]> {
   const wanted = new Set(keys);
   const plan = checkoutThreadFilePlan(report, steps).filter((file) => wanted.has(file.key));
   const photos = new Map(report.photos.map((photo) => [photo.angle, photo]));
+  const session = createPhotoSession({
+    read: io?.readPhoto,
+    cache: io && "cache" in io ? io.cache : undefined,
+  });
+  const readBlob = (stored: string, slot: string) =>
+    session.load({ reportId: report.id, angle: slot, stored });
   const files: SlackBinaryFile[] = [];
   for (const file of plan) {
     if (file.key === "pdf") {
-      const bytes = await checkoutReportPdfBytes(report, { plate: report.plate, steps });
+      const bytes = await checkoutReportPdfBytes(report, {
+        plate: report.plate,
+        steps,
+        loadPhoto: async (stored, slot) => readBlob(stored, slot),
+      });
       files.push({ ...file, bytes, contentType: "application/pdf" });
       continue;
     }
     const photo = photos.get(file.key as (typeof report.photos)[number]["angle"]);
     if (!photo?.dataUrl) throw new SlackDeliveryError("file missing");
-    const loaded = await loadPhoto(photo.dataUrl);
+    const loaded = await loadPhoto(photo.dataUrl, (src) => readBlob(src, photo.angle));
     files.push({
       ...file,
       filename: withExtension(file, loaded.contentType),

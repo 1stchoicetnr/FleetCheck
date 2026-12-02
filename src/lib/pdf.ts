@@ -1,15 +1,30 @@
-import jsPDF from "jspdf";
+import jsPDFImport from "jspdf";
+
+type PdfDoc = InstanceType<typeof jsPDFImport>;
+
+/** Next gives the constructor. Node's CJS interop gives the module object. */
+function createPdf(): PdfDoc {
+  const imported = jsPDFImport as unknown as {
+    jsPDF?: typeof jsPDFImport;
+    default?: typeof jsPDFImport;
+  };
+  const ctor = typeof jsPDFImport === "function" ? jsPDFImport : imported.jsPDF ?? imported.default;
+  if (typeof ctor !== "function") {
+    throw new Error("Could not load the PDF builder");
+  }
+  return new ctor();
+}
 import { overrideMarker } from "./photo-override";
 import {
-  CheckRecord,
-  CheckoutReport,
+  type CheckRecord,
+  type CheckoutReport,
   CHECKOUT_REVIEW_LABELS,
-  Fleet,
+  type Fleet,
   MAINTENANCE_ISSUES,
   PHOTO_ANGLES,
-  PhotoAngle,
-  PhotoStep,
-  Vehicle,
+  type PhotoAngle,
+  type PhotoStep,
+  type Vehicle,
   FUEL_LEVEL_LABELS,
   fleetTypeLabel,
   walkaroundPhotoSteps,
@@ -73,7 +88,7 @@ async function inspektLogoDataUrl(): Promise<string | null> {
 
 /** Navy band with the Inspekt mark. Returns the y where body copy starts. */
 function paintInspektHeader(
-  doc: jsPDF,
+  doc: PdfDoc,
   logo: string | null,
   subtitle: string
 ): number {
@@ -103,7 +118,7 @@ function paintInspektHeader(
   return 42;
 }
 
-function paintSectionRule(doc: jsPDF, title: string, y: number): void {
+function paintSectionRule(doc: PdfDoc, title: string, y: number): void {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(12);
   doc.setTextColor(26, 26, 26);
@@ -180,7 +195,7 @@ export async function generateCheckPDF(
   fleet: Fleet,
   logoDataUrl?: string
 ): Promise<Blob> {
-  const doc = new jsPDF();
+  const doc = createPdf();
   const pageWidth = doc.internal.pageSize.getWidth();
   const logo = logoDataUrl || (await inspektLogoDataUrl());
   let y = paintInspektHeader(
@@ -378,7 +393,7 @@ export async function generateCheckoutReportPDF(
   report: CheckoutReport,
   options: CheckoutPdfOptions = {}
 ): Promise<Blob> {
-  const doc = new jsPDF();
+  const doc = createPdf();
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const logo = options.logoDataUrl || (await inspektLogoDataUrl());
