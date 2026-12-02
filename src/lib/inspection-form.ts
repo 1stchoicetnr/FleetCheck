@@ -1,3 +1,4 @@
+import { cleanCaptureNote, type CaptureNote } from "./capture-note";
 import { damageSideLine } from "./photo-flags";
 
 export type Powertrain = "gas" | "ev";
@@ -102,6 +103,8 @@ export type CheckoutInspectionForm = {
    * `office` is a later override. Older checks have neither and stay as stored.
    */
   resultSource?: "app" | "office";
+  /** Unit-sticker read and explicit mileage or unit overrides. Not shown on the paper form. */
+  captureNote?: CaptureNote;
 };
 
 export const INSPECTION_CHECK_ITEMS: ReadonlyArray<{
@@ -498,6 +501,7 @@ export function normalizeInspectionForm(
       row.resultSource === "app" || row.resultSource === "office"
         ? row.resultSource
         : undefined,
+    captureNote: cleanCaptureNote(row.captureNote),
   };
 }
 

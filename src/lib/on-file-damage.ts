@@ -1,4 +1,5 @@
 import { SIDE_PHOTO_ANGLE } from "./damage-before-after.ts";
+import { baselineHeld } from "./capture-note.ts";
 import { odometerNearEnough } from "./odometer-range.ts";
 import { DAMAGE_SIDES } from "./inspection-form.ts";
 import type { CheckoutInspectionForm } from "./inspection-form.ts";
@@ -35,6 +36,7 @@ export interface OnFileCheck {
   completedAt: string;
   /** When the current check has one too, a far reading is not "already on file". */
   odometer?: number;
+  reviewedAt?: string | null;
   driverName: string;
   photos: readonly OnFilePhoto[];
   inspectionForm?: CheckoutInspectionForm | null;
@@ -154,6 +156,7 @@ export function onFileDamage(
       (c) =>
         Number.isFinite(time(c.completedAt)) &&
         time(c.completedAt) < now &&
+        !baselineHeld(c) &&
         odometerNearEnough(currentOdometer, c.odometer)
     )
     .sort((a, b) => time(a.completedAt) - time(b.completedAt));

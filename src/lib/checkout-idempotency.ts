@@ -119,6 +119,10 @@ export interface CheckoutOutboxItem {
   signatureDataUrl?: string;
   signedAt?: string;
   photos: OutboxPhoto[];
+  /** Office tapped "Yes, this mileage is right". */
+  mileageConfirmed?: boolean;
+  /** Unit number read off the vehicle, plus an explicit "this is the right unit" tap. */
+  unitSticker?: { unit: string; confidence: number; angle?: string; overridden?: boolean; costUsd?: number };
 }
 
 export function idempotencyKeyForDraft(draftId: string): string {

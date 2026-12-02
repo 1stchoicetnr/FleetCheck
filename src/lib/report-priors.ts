@@ -1,3 +1,4 @@
+import { baselineHeld } from "./capture-note.ts";
 import { odometerNearEnough } from "./odometer-range.ts";
 
 /** A report that can be ordered against others for the same unit. */
@@ -6,6 +7,8 @@ export interface PriorCandidate {
   completedAt: string;
   /** When both reports have one, a far reading is not a prior for comparison. */
   odometer?: number;
+  reviewedAt?: string | null;
+  inspectionForm?: { captureNote?: import("./capture-note.ts").CaptureNote | null } | null;
 }
 
 /**
@@ -22,6 +25,7 @@ export function earlierReports<T extends PriorCandidate>(
   return reports
     .filter((report) => {
       if (report.id === current.id) return false;
+      if (baselineHeld(report)) return false;
       if (!odometerNearEnough(current.odometer, report.odometer)) return false;
       const time = Date.parse(report.completedAt);
       return Number.isFinite(time) && time < currentTime;

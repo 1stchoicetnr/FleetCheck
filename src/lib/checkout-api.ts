@@ -469,12 +469,48 @@ export async function createCheckoutReport(input: {
   originalDriverUserId?: string;
   originalDriverName?: string;
   capturedAt?: string;
+  mileageConfirmed?: boolean;
+  unitSticker?: { unit: string; confidence: number; angle?: string; overridden?: boolean; costUsd?: number };
 }): Promise<CheckoutReport> {
   const data = await api<{ report: CheckoutReport }>("/api/checkout-reports", {
     method: "POST",
     body: JSON.stringify(input),
   });
   return data.report;
+}
+
+/** Read the painted unit number. A skip or a failure must not block the walkaround. */
+export async function readUnitStickerPhoto(
+  dataUrl: string
+): Promise<
+  { skipped: "off" | "cap" | "unavailable" | "failed" } | { unit: string; confidence: number; costUsd?: number }
+> {
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 14_000) : null;
+  try {
+    const res = await fetch("/api/unit-sticker", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dataUrl }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!res.ok) return { skipped: "failed" };
+    const data = (await res.json()) as { skipped?: string; unit?: string; confidence?: number; costUsd?: number };
+    if (data.skipped === "off" || data.skipped === "cap" || data.skipped === "unavailable" || data.skipped === "failed") {
+      return { skipped: data.skipped };
+    }
+    return {
+      unit: typeof data.unit === "string" ? data.unit : "",
+      confidence: typeof data.confidence === "number" ? data.confidence : 0,
+      ...(typeof data.costUsd === "number" ? { costUsd: data.costUsd } : {}),
+    };
+  } catch {
+    return { skipped: "failed" };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export async function uploadCheckoutPhotos(

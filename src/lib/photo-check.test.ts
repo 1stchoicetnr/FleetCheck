@@ -12,6 +12,7 @@ import {
   photoCheckPlan,
   underCap,
   PHOTO_CHECK_MODEL,
+  PHOTO_CHECK_PROMPT,
 } from "./photo-check.ts";
 import { runPhotoCheck, type PhotoCheckDeps } from "./photo-check-core.ts";
 import { mergeCompanySettings, publicCompanySettings } from "./company-settings.ts";
@@ -31,6 +32,12 @@ test("off by default; the cap defaults to $10 and is bounded", () => {
   assert.equal(underCap(9.99, { enabled: true, monthlyCapUsd: 10 }), true);
   assert.equal(underCap(10, { enabled: true, monthlyCapUsd: 10 }), false);
   assert.equal(underCap(0, { enabled: false, monthlyCapUsd: 10 }), false);
+});
+
+test("the photo check does not assume the two photos are the same taxi", () => {
+  assert.doesNotMatch(PHOTO_CHECK_PROMPT, /photos of the same taxi/);
+  assert.match(PHOTO_CHECK_PROMPT, /might be different vehicles/);
+  assert.match(PHOTO_CHECK_PROMPT, /If the vehicles are clearly different/);
 });
 
 test("model answers: only a confident change counts; junk counts as no change", () => {

@@ -9,7 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GuidedPhotoCapture, type KnownDamagePrompt } from "@/components/guided-photo-capture";
 import { onFileDamage, reportedDamagePrompts } from "@/lib/on-file-damage";
-import { assessMileage, odometerNearEnough, referencePhotoForUnit, roleMayCorrectOdometer } from "@/lib/odometer-range";
+import { assessMileage, mileageOverrideAllowed, odometerNearEnough, referencePhotoForUnit, roleMayCorrectOdometer } from "@/lib/odometer-range";
+import { isUnitStickerAngle, judgeUnitSticker, unitStickerMismatchMessage } from "@/lib/unit-sticker";
+import { unitKey } from "@/lib/photo-check";
 import { driverUnitLabel, driverUnitWithPlate, unitConfirmPrompt } from "@/lib/driver-unit";
 import type { KnownDamageItem } from "@/lib/checkout-api";
 import { closeUpAngle, firstMissingCloseUp, precheckDamageSlots } from "@/lib/damage-closeup";
@@ -40,6 +42,7 @@ import {
   fetchKnownDamage,
   fetchPriorReports,
   fetchVehicles,
+  readUnitStickerPhoto,
   SharedVehicle,
 } from "@/lib/checkout-api";
 import { submitCheckoutFromDraft } from "@/lib/checkout-outbox";
@@ -65,7 +68,7 @@ import {
   validateInspectionForm,
 } from "@/lib/inspection-form";
 import { formatCheckoutTime } from "@/lib/checkout-slack";
-import { formatDateOnly } from "@/lib/utils";
+import { compressImage, formatDateOnly } from "@/lib/utils";
 import { PHOTO_EXAMPLE_PATHS } from "@/lib/photo-examples";
 import { InspectionFormFields } from "@/components/inspection-form-fields";
 import { InspectionFormSummary } from "@/components/inspection-form-summary";
@@ -142,10 +145,12 @@ function CheckoutCapturePage() {
   } | null>(null);
   const [fleetVehicles, setFleetVehicles] = useState<SharedVehicle[]>([]);
   const [referencePhoto, setReferencePhoto] = useState("");
+  const [unitReading, setUnitReading] = useState(false);
   const [odometerEdit, setOdometerEdit] = useState("");
   const [odometerFixTried, setOdometerFixTried] = useState(false);
   const odometerEditFor = useRef("");
   const odometerOverrideRef = useRef<number | undefined>(undefined);
+  const mileageConfirmRef = useRef<string | undefined>(undefined);
 
   useCheckoutFeedbackMeta({
     unitId: vehicle?.id,
@@ -357,6 +362,11 @@ function CheckoutCapturePage() {
   // One list of what is still missing. The driver always sees it with a
   // tap-to-jump, and the button shows the first reason instead of a count that
   // already reads "done" (the old "Review when 27/27 photos are filled").
+  const unitHold = unitReading
+    ? "Checking the unit number on the photo."
+    : draft?.unitRead?.status === "mismatch" && !draft.unitRead.overridden
+      ? unitStickerMismatchMessage(draft.unitRead.unit || "", vehicle?.unitNumber || draft.unitNumber || "")
+      : null;
   const blockers = checkoutBlockers({
     precheckOk: inspectionValid.ok,
     precheckError: inspectionValid.ok ? undefined : inspectionValid.error,
@@ -368,6 +378,7 @@ function CheckoutCapturePage() {
     skipPhotos: canSkipPhotosForTesting(),
     photosReady,
     signed: Boolean(signatureDataUrl),
+    unitHold,
   });
   const canSubmit = blockers.length === 0;
 
@@ -382,6 +393,13 @@ function CheckoutCapturePage() {
         invalid
           ?.closest("[data-precheck-field]")
           ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 80);
+      return;
+    }
+    if (blocker.kind === "unit") {
+      setPhase("photos");
+      window.setTimeout(() => {
+        document.getElementById("unit-sticker")?.scrollIntoView({ behavior: "smooth", block: "center" });
       }, 80);
       return;
     }
@@ -468,9 +486,12 @@ function CheckoutCapturePage() {
       vehicleId: vehicle.id,
       fleetId: vehicle.fleetId,
       units: fleetVehicles.length ? fleetVehicles : [vehicle],
-      allowFarReading: roleMayCorrectOdometer(user.role),
     });
-    if (mileage.blocked && mileage.message) {
+    const mileageConfirmed = mileageOverrideAllowed(
+      user.role,
+      (mileageConfirmRef.current ?? draft.mileageConfirmedKey) === `${vehicle.id}:${parsedOdometer.miles}`
+    );
+    if (mileage.blocked && !mileageConfirmed && mileage.message) {
       setSubmitError(mileage.message);
       setSavedOnPhone(false);
       router.replace(`/checkout/${draft.id}?focus=odometer`);
@@ -504,6 +525,17 @@ function CheckoutCapturePage() {
         signedAt: signedAt || capturedAt,
         photos,
         photoFlags,
+        mileageConfirmed,
+        unitSticker:
+          draft.unitRead?.unit && draft.unitRead.status !== "skipped"
+            ? {
+                unit: draft.unitRead.unit,
+                confidence: draft.unitRead.confidence ?? 0,
+                angle: draft.unitRead.angle,
+                overridden: draft.unitRead.overridden === true,
+                costUsd: draft.unitRead.costUsd,
+              }
+            : undefined,
         onProgress: (message, percent) => {
           setUploadProgress(message);
           setUploadPercent(percent);
@@ -576,7 +608,6 @@ function CheckoutCapturePage() {
           vehicleId: vehicle.id,
           fleetId: vehicle.fleetId,
           units: fleetVehicles.length ? fleetVehicles : [vehicle],
-          allowFarReading: roleMayCorrectOdometer(user?.role),
         })
       : null;
   const needsUnitConfirm =
@@ -585,7 +616,7 @@ function CheckoutCapturePage() {
     Object.keys(photos).length === 0 &&
     !signatureDataUrl;
 
-  async function saveFixedOdometer() {
+  async function saveFixedOdometer(confirmFar = false) {
     const parsed = parseOdometerInput(odometerEdit);
     if (!parsed.ok) {
       setOdometerFixTried(true);
@@ -598,12 +629,16 @@ function CheckoutCapturePage() {
       vehicleId: vehicle.id,
       fleetId: vehicle.fleetId,
       units: fleetVehicles.length ? fleetVehicles : [vehicle],
-      allowFarReading: roleMayCorrectOdometer(user?.role),
     });
-    if (mileage.blocked && mileage.message) {
+    const confirmKey = `${vehicle.id}:${parsed.miles}`;
+    const mileageConfirmedKey =
+      confirmFar && roleMayCorrectOdometer(user?.role) ? confirmKey : openDraft.mileageConfirmedKey;
+    const allowed = mileageOverrideAllowed(user?.role, mileageConfirmedKey === confirmKey);
+    if (mileage.blocked && !allowed && mileage.message) {
       const next: CheckoutDraft = {
         ...openDraft,
         odometer: String(parsed.miles),
+        mileageConfirmedKey,
         updatedAt: new Date().toISOString(),
       };
       setDraft(next);
@@ -611,9 +646,11 @@ function CheckoutCapturePage() {
       setSubmitError(mileage.message);
       return;
     }
+    if (allowed) mileageConfirmRef.current = confirmKey;
     const next: CheckoutDraft = {
       ...openDraft,
       odometer: String(parsed.miles),
+      mileageConfirmedKey,
       updatedAt: new Date().toISOString(),
     };
     setDraft(next);
@@ -864,6 +901,15 @@ function CheckoutCapturePage() {
                   >
                     Fix the reading
                   </button>
+                  {roleMayCorrectOdometer(user?.role) && (
+                    <button
+                      type="button"
+                      className="min-h-[48px] rounded-xl border-2 border-red-700 bg-white px-4 font-semibold text-red-900"
+                      onClick={() => void saveFixedOdometer(true)}
+                    >
+                      Yes, this mileage is right
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -1103,6 +1149,79 @@ function CheckoutCapturePage() {
           </div>
         ) : (
           <>
+        {unitHold && (
+          <div id="unit-sticker" role="alert" className="rounded-xl border-2 border-red-600 bg-red-50 px-3 py-3 text-sm text-red-900 space-y-3">
+            <p className="font-semibold">{unitHold}</p>
+            {openDraft.unitRead?.status === "mismatch" && !openDraft.unitRead.overridden && !unitReading && (
+              <div className="flex flex-col gap-2">
+                {(() => {
+                  const seen = openDraft.unitRead?.unit;
+                  const match = seen ? fleetVehicles.find((item) => unitKey(item.unitNumber) === seen && item.id !== vehicle.id) : undefined;
+                  return match ? (
+                    <button
+                      type="button"
+                      className="min-h-[48px] rounded-xl bg-red-700 px-4 font-semibold text-white"
+                      onClick={() => {
+                        const next: CheckoutDraft = {
+                          ...openDraft,
+                          vehicleId: match.id,
+                          unitNumber: match.unitNumber,
+                          plate: match.plate,
+                          year: String(match.year),
+                          make: match.make,
+                          model: match.model,
+                          confirmedVehicleId: match.id,
+                          unitRead: openDraft.unitRead ? { ...openDraft.unitRead, status: "match", overridden: false } : openDraft.unitRead,
+                          updatedAt: new Date().toISOString(),
+                        };
+                        setVehicle(match);
+                        setDraft(next);
+                        void saveCheckoutDraft(next);
+                      }}
+                    >
+                      Switch to {driverUnitLabel(match.unitNumber)}
+                    </button>
+                  ) : null;
+                })()}
+                <button
+                  type="button"
+                  className="min-h-[48px] rounded-xl border-2 border-red-700 bg-white px-4 font-semibold text-red-900"
+                  onClick={() => {
+                    const angle = openDraft.unitRead?.angle;
+                    if (!angle) return;
+                    setPhotos((prev) => {
+                      const next = { ...prev };
+                      delete next[angle];
+                      return next;
+                    });
+                    setDraft((prev) => (prev ? { ...prev, unitRead: undefined, updatedAt: new Date().toISOString() } : prev));
+                    setPhotoJump((prev) => ({ angle, seq: (prev?.seq ?? 0) + 1 }));
+                  }}
+                >
+                  Retake the photo
+                </button>
+                <button
+                  type="button"
+                  className="min-h-[48px] rounded-xl border-2 border-red-700 bg-white px-4 font-semibold text-red-900"
+                  onClick={() => {
+                    setDraft((prev) => {
+                      if (!prev?.unitRead) return prev;
+                      const next = {
+                        ...prev,
+                        unitRead: { ...prev.unitRead, overridden: true },
+                        updatedAt: new Date().toISOString(),
+                      };
+                      void saveCheckoutDraft(next);
+                      return next;
+                    });
+                  }}
+                >
+                  This is the right unit
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         <GuidedPhotoCapture
           photos={photos}
           photoFlags={photoFlags}
@@ -1128,6 +1247,45 @@ function CheckoutCapturePage() {
           allCompleteMessage="All photos accepted — sign below, then submit."
           onAccept={(angle, url) => {
             setPhotos((prev) => ({ ...prev, [angle]: url }));
+            if (!isUnitStickerAngle(angle)) return;
+            const current = openDraft.unitRead;
+            const retake = current?.status === "mismatch" && current.angle === angle && !current.overridden;
+            if (current && !retake) return;
+            setUnitReading(true);
+            void (async () => {
+              try {
+                const small = await compressImage(url, 768, 0.62).catch(() => url);
+                const result = await readUnitStickerPhoto(small);
+                if ("skipped" in result) {
+                  setDraft((prev) => {
+                    if (!prev) return prev;
+                    const next = { ...prev, unitRead: { angle, status: "skipped" as const }, updatedAt: new Date().toISOString() };
+                    void saveCheckoutDraft(next);
+                    return next;
+                  });
+                  return;
+                }
+                const judgment = judgeUnitSticker(vehicle.unitNumber || openDraft.unitNumber, result.unit, result.confidence);
+                const unitRead: CheckoutDraft["unitRead"] =
+                  judgment.kind === "mismatch"
+                    ? { angle, status: "mismatch", unit: judgment.unit, confidence: result.confidence, costUsd: result.costUsd }
+                    : judgment.kind === "match"
+                      ? { angle, status: "match", unit: judgment.unit, confidence: result.confidence, costUsd: result.costUsd }
+                      : { angle, status: "skipped", confidence: result.confidence, costUsd: result.costUsd };
+                setDraft((prev) => {
+                  if (!prev) return prev;
+                  const next = { ...prev, unitRead, updatedAt: new Date().toISOString() };
+                  void saveCheckoutDraft(next);
+                  return next;
+                });
+              } catch {
+                setDraft((prev) =>
+                  prev ? { ...prev, unitRead: { angle, status: "skipped" }, updatedAt: new Date().toISOString() } : prev
+                );
+              } finally {
+                setUnitReading(false);
+              }
+            })();
           }}
           closeUpSlots={precheckSlots}
           jumpTo={photoJump}
@@ -1146,6 +1304,10 @@ function CheckoutCapturePage() {
             });
           }}
           onClear={(angle) => {
+            if (openDraft.unitRead?.angle === angle && openDraft.unitRead.status === "mismatch") {
+              setDraft((prev) => (prev ? { ...prev, unitRead: undefined, updatedAt: new Date().toISOString() } : prev));
+              setUnitReading(false);
+            }
             setPhotos((prev) => {
               const next = { ...prev };
               delete next[angle];

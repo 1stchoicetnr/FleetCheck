@@ -26,6 +26,11 @@ export async function photoCheckSpend(orgId: string): Promise<{ spend: number; c
         calls += 1;
       }
     }
+    const sticker = r.inspectionForm?.captureNote?.unitSticker;
+    if (sticker?.at && sticker.at >= since) {
+      spend += sticker.costUsd || 0;
+      calls += 1;
+    }
   }
   return { spend, calls };
 }

@@ -5,6 +5,7 @@ import {
   ODOMETER_HISTORY_WINDOW_MILES,
   assessMileage,
   mileageLooksLikeMessage,
+  mileageOverrideAllowed,
   odometerNearEnough,
   readingIsImpossible,
   referencePhotoForUnit,
@@ -98,19 +99,24 @@ test("a reading more than 5,000 miles off blocks and names the unit it matches",
   assert.match(alone.message || "", /Fix the reading/);
 });
 
-test("office may file a reading that is far from the last one", () => {
+test("office sees the same stop and gets through only with an explicit confirm", () => {
   assert.equal(roleMayCorrectOdometer("driver"), false);
   assert.equal(roleMayCorrectOdometer("management"), true);
   assert.equal(roleMayCorrectOdometer("office"), true);
   const corrected = assessMileage({
     entered: 156_900,
     lastMileage: 237_658,
-    vehicleId: unit9.id,
-    units: [unit5],
-    allowFarReading: true,
+    vehicleId: unit5.id,
+    fleetId: "rad",
+    units: [unit5, otherFleet],
   });
-  assert.equal(corrected.blocked, false);
-  assert.match(corrected.warning || "", /lower than the last reading/);
+  assert.equal(corrected.blocked, true);
+  assert.match(corrected.message || "", /far from this unit's last reading|more than 5,000 miles/);
+  assert.equal(mileageOverrideAllowed("driver", true), false);
+  assert.equal(mileageOverrideAllowed("office", false), false);
+  assert.equal(mileageOverrideAllowed("manager", true), true);
+  assert.equal(mileageOverrideAllowed("owner", true), true);
+  assert.equal(mileageOverrideAllowed("management", true), true);
 });
 
 test("history keeps a check within 3,000 miles and skips one farther away", () => {

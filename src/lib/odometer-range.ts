@@ -41,7 +41,18 @@ export function readingIsImpossible(
   return Math.abs(entered - lastMileage) > ODOMETER_HARD_STOP_MILES;
 }
 
-/** Office, Manager, and Owner (and the phone roles that map to them) may correct a reading. */
+/**
+ * Office, Manager, and Owner may pass a far reading only after they tap
+ * "Yes, this mileage is right". A driver cannot, even if the flag is sent.
+ */
+export function mileageOverrideAllowed(
+  role: string | null | undefined,
+  confirmed: boolean | undefined
+): boolean {
+  return roleMayCorrectOdometer(role) && confirmed === true;
+}
+
+/** Office, Manager, and Owner (and the phone roles that map to them) may confirm a far reading. */
 export function roleMayCorrectOdometer(role: string | null | undefined): boolean {
   return (
     role === "management" ||
@@ -126,7 +137,7 @@ export function suggestUnitForReading(
 /**
  * First check of a unit (no last reading) is allowed.
  * A jump of 1,000 miles or a lower reading still only warns.
- * More than 5,000 miles either way blocks a driver. Office may file it.
+ * More than 5,000 miles either way blocks every role until an explicit confirm.
  */
 export function assessMileage(input: {
   entered: number;
@@ -134,13 +145,9 @@ export function assessMileage(input: {
   vehicleId: string;
   fleetId?: string | null;
   units?: readonly MileageCandidate[];
-  allowFarReading?: boolean;
 }): MileageAssessment {
   const warning = odometerWarning(input.entered, input.lastMileage);
   if (!readingIsImpossible(input.entered, input.lastMileage)) {
-    return { blocked: false, warning, message: null, suggestion: null };
-  }
-  if (input.allowFarReading) {
     return { blocked: false, warning, message: null, suggestion: null };
   }
   const suggestion = suggestUnitForReading(

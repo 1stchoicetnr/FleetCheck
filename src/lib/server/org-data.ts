@@ -939,7 +939,19 @@ export async function sumPhotoCheckSpend(
        AND (elem.value->'photoCheck'->>'at')::timestamptz >= $2::timestamptz`,
     [org(orgId), since]
   );
-  return { spend: Number(rows[0]?.spend ?? 0), calls: Number(rows[0]?.calls ?? 0) };
+  const sticker = await db.query(
+    `SELECT COALESCE(SUM((inspection_form->'captureNote'->'unitSticker'->>'costUsd')::numeric), 0) AS spend,
+            COUNT(*)::int AS calls
+     FROM checkout_reports
+     WHERE org_id = $1
+       AND jsonb_typeof(inspection_form->'captureNote'->'unitSticker') = 'object'
+       AND (inspection_form->'captureNote'->'unitSticker'->>'at')::timestamptz >= $2::timestamptz`,
+    [org(orgId), since]
+  );
+  return {
+    spend: Number(rows[0]?.spend ?? 0) + Number(sticker[0]?.spend ?? 0),
+    calls: Number(rows[0]?.calls ?? 0) + Number(sticker[0]?.calls ?? 0),
+  };
 }
 
 export async function readDriverTallySent(db: OrgDb, orgId: string): Promise<string[]> {

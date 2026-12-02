@@ -58,7 +58,7 @@ import {
   saveLastVehicleId,
 } from "@/lib/checkout-prefs";
 import { odometerStartError, parseOdometerInput } from "@/lib/odometer-input";
-import { assessMileage, roleMayCorrectOdometer } from "@/lib/odometer-range";
+import { assessMileage, mileageOverrideAllowed, roleMayCorrectOdometer } from "@/lib/odometer-range";
 import { driverUnitWithPlate } from "@/lib/driver-unit";
 import { isGenericDriverName } from "@/lib/driver-name";
 import { unitsForCompany } from "@/lib/unit-counts";
@@ -123,6 +123,7 @@ function CheckoutStartPage() {
   const [allowDriverAdd, setAllowDriverAdd] = useState(false);
   const [companySettings, setCompanySettings] = useState<PublicCompanySettings | null>(null);
   const [showErrors, setShowErrors] = useState(false);
+  const [mileageConfirmedKey, setMileageConfirmedKey] = useState("");
   const [earlierNotices, setEarlierNotices] = useState<string[]>([]);
   const inspectionDate = formatDateOnly(new Date().toISOString());
 
@@ -194,6 +195,7 @@ function CheckoutStartPage() {
         draftOdometer.current = draft.odometer;
       }
       setOdometer(draft.odometer);
+      setMileageConfirmedKey(draft.mileageConfirmedKey ?? "");
     });
   }, [searchParams]);
 
@@ -408,19 +410,17 @@ function CheckoutStartPage() {
         setStarting(false);
         return;
       }
-      if (!roleMayCorrectOdometer(user.role)) {
-        const verdict = assessMileage({
-          entered: parsedOdometer.miles,
-          lastMileage: vehicle.lastMileage,
-          vehicleId: vehicle.id,
-          fleetId: vehicle.fleetId,
-          units: vehicles,
-        });
-        if (verdict.blocked && verdict.message) {
-          setError(verdict.message);
-          setStarting(false);
-          return;
-        }
+      const far = assessMileage({
+        entered: parsedOdometer.miles,
+        lastMileage: vehicle.lastMileage,
+        vehicleId: vehicle.id,
+        fleetId: vehicle.fleetId,
+        units: vehicles,
+      });
+      if (far.blocked && !mileageOverrideAllowed(user.role, mileageConfirmedKey === `${vehicle.id}:${parsedOdometer.miles}`)) {
+        setError(far.message ?? "That mileage is too far from this unit's last reading.");
+        setStarting(false);
+        return;
       }
       if (vehicle.powertrain !== inferredPowertrain) {
         vehicle = await upsertSharedVehicle({
@@ -508,6 +508,7 @@ function CheckoutStartPage() {
         unitNumber: vehicle.unitNumber,
         plate: vehicle.plate,
         confirmedVehicleId: sameUnit ? existing?.confirmedVehicleId : undefined,
+        mileageConfirmedKey: mileageConfirmedKey === `${vehicle.id}:${parsedOdometer.miles}` ? mileageConfirmedKey : undefined,
         companyName: company?.name,
         checklistId: company?.checklistId,
         updatedAt: new Date().toISOString(),
@@ -535,10 +536,13 @@ function CheckoutStartPage() {
           vehicleId: selected.id,
           fleetId: selected.fleetId,
           units: vehicles,
-          allowFarReading: roleMayCorrectOdometer(user?.role),
         })
       : null;
-  const mileageBlocked = Boolean(mileageVerdict?.blocked);
+  const mileageConfirmed =
+    enteredOdometer.ok &&
+    selected &&
+    mileageOverrideAllowed(user?.role, mileageConfirmedKey === `${selected.id}:${enteredOdometer.miles}`);
+  const mileageBlocked = Boolean(mileageVerdict?.blocked) && !mileageConfirmed;
   const lowOdometerWarning = mileageBlocked ? null : mileageVerdict?.warning ?? null;
 
   if (loading) {
@@ -811,6 +815,18 @@ function CheckoutStartPage() {
                     >
                       Fix the reading
                     </button>
+                    {roleMayCorrectOdometer(user?.role) && selected && enteredOdometer.ok && (
+                      <button
+                        type="button"
+                        className="min-h-[48px] rounded-xl border-2 border-red-700 bg-white px-4 font-semibold text-red-900"
+                        onClick={() => {
+                          setMileageConfirmedKey(`${selected.id}:${enteredOdometer.miles}`);
+                          setError("");
+                        }}
+                      >
+                        Yes, this mileage is right
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

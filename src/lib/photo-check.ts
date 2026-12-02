@@ -1,4 +1,5 @@
 import { damageItemKeys } from "./damage-keys.ts";
+import { baselineHeld } from "./capture-note.ts";
 import { odometerNearEnough } from "./odometer-range.ts";
 import { damageCompareAngles } from "./damage-before-after.ts";
 import { cleanKnownDamageInput, withoutKnownDamage, type KnownDamageInput } from "./known-damage.ts";
@@ -132,6 +133,7 @@ export interface HistoryCheck {
   completedAt: string;
   /** When both checks have one, a far reading is not this unit's baseline. */
   odometer?: number;
+  reviewedAt?: string | null;
   driverName: string;
   photos: readonly HistoryPhoto[];
   inspectionForm?: import("./inspection-form.ts").CheckoutInspectionForm | null;
@@ -159,6 +161,7 @@ export function lastCleanPhoto(report: HistoryCheck, history: readonly HistoryCh
     .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt));
   for (const check of earlier) {
     if (!sameVehicle(report, check)) continue;
+    if (baselineHeld(check)) continue;
     if (!odometerNearEnough(report.odometer, check.odometer)) continue;
     const photo = check.photos.find((p) => p.angle === angle && p.dataUrl);
     if (!photo) continue;
@@ -190,7 +193,7 @@ export function photoCheckPlan(
     if (knownItem) {
       const source = history.find((c) => c.id === knownItem.sourceReportId && sameVehicle(report, c));
       const knownPhoto = source?.photos.find((p) => p.angle === angle && p.dataUrl);
-      if (source && knownPhoto && odometerNearEnough(report.odometer, source.odometer)) {
+      if (source && knownPhoto && !baselineHeld(source) && odometerNearEnough(report.odometer, source.odometer)) {
         baseline = { reportId: source.id, dataUrl: knownPhoto.dataUrl, completedAt: source.completedAt, driverName: source.driverName, kind: "known" };
       }
     }
@@ -201,8 +204,9 @@ export function photoCheckPlan(
 }
 
 export const PHOTO_CHECK_PROMPT = [
-  "You compare two photos of the same taxi, same camera position, taken on different days.",
-  "Image 1 is BEFORE (known condition). Image 2 is AFTER (today).",
+  "You compare two photos that are supposed to be the same taxi and the same camera position, taken on different days. They might be different vehicles.",
+  "Image 1 is BEFORE. Image 2 is AFTER (today).",
+  "If the vehicles are clearly different, set changed to false. Do not report the other car's damage as new.",
   "Report only NEW physical body damage visible in AFTER that is not in BEFORE: dents, scrapes, cracks, broken lights or mirrors, missing parts, bumper hanging.",
   "Ignore lighting, angle, reflections, rain, dirt, snow, shadows, background, photo date stamps, and damage that already shows in BEFORE.",
   "box is null, or the new damage on AFTER only. x is the left edge, y is the top edge, w is the width, h is the height. Each number is a fraction from 0 to 1 of that photo. The top-left corner is 0,0. Do not use pixels, a 0 to 1000 scale, or ymin, xmin, ymax, xmax.",

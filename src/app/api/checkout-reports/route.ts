@@ -119,6 +119,8 @@ export async function POST(req: NextRequest) {
       originalDriverUserId?: string;
       originalDriverName?: string;
       capturedAt?: string;
+      mileageConfirmed?: boolean;
+      unitSticker?: { unit?: string; confidence?: number; angle?: string; overridden?: boolean; costUsd?: number };
     };
     if (typeof body.idempotencyKey === "string") ctx.reportId = `key:${body.idempotencyKey}`;
     const odometerError = serverOdometerError(body.odometer);
@@ -221,7 +223,11 @@ export async function POST(req: NextRequest) {
       completedAt,
       idempotencyKey:
         typeof body.idempotencyKey === "string" ? body.idempotencyKey : undefined,
-    }, { allowFarOdometer: sessionGrantsOffice(auth) });
+    }, {
+      actor: { role: auth.role, name: auth.name, userId: auth.userId },
+      mileageConfirmed: body.mileageConfirmed === true,
+      unitSticker: body.unitSticker,
+    });
     const origin = slackLinkOrigin(req);
     if (!body.idempotencyKey) {
       // Old cached app (before Oct 20). It creates the check with no photos,
