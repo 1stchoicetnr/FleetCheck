@@ -1,6 +1,13 @@
 import { errorResponse } from "@/lib/server/api-error";
-import { blobAccessKind, readStoredPhotoBytes } from "@/lib/server/photo-store";
-import { photoViewKind, storedPhotoFetchTarget, toClientReport } from "@/lib/photo-url";
+import { loadCachedPhotoBytes, PhotoMissingError, PhotoUpstreamError } from "@/lib/photo-bytes";
+import {
+  PHOTO_THUMB_PX,
+  photoCacheHeaders,
+  photoRequestWantsThumb,
+  photoResponseIsImmutable,
+  photoViewKind,
+  toClientReport,
+} from "@/lib/photo-url";
 import { NextResponse } from "next/server";
 import {
   getReport,
@@ -14,17 +21,6 @@ import { PhotoAngle } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-function decodeDataUrl(dataUrl: string): { buffer: Buffer; contentType: string } {
-  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-  if (!match) {
-    throw new Error("Expected a base64 data URL");
-  }
-  return {
-    contentType: match[1],
-    buffer: Buffer.from(match[2], "base64"),
-  };
-}
 
 export async function GET(
   req: Request,
@@ -46,44 +42,32 @@ export async function GET(
       return NextResponse.json({ error: "Photo not found" }, { status: 404 });
     }
 
-    if (photo.dataUrl.startsWith("data:")) {
-      const { buffer, contentType } = decodeDataUrl(photo.dataUrl);
-      return new NextResponse(new Uint8Array(buffer), {
-        headers: {
-          "Content-Type": contentType,
-          "Cache-Control": "private, max-age=60",
-        },
+    const url = new URL(req.url);
+    const width = photoRequestWantsThumb(url.searchParams.get("w")) ? PHOTO_THUMB_PX : undefined;
+    const immutable = photoResponseIsImmutable(photo.dataUrl, url.searchParams.get("v"));
+    try {
+      const loaded = await loadCachedPhotoBytes({
+        reportId: id,
+        angle,
+        stored: photo.dataUrl,
+        width,
+        requestUrl: req.url,
       });
-    }
-
-    if (blobAccessKind(photo.dataUrl)) {
-      const loaded = await readStoredPhotoBytes(photo.dataUrl);
       return new NextResponse(new Uint8Array(loaded.bytes), {
         headers: {
           "Content-Type": loaded.contentType,
-          "Cache-Control": "private, max-age=60",
+          ...photoCacheHeaders(immutable),
         },
       });
+    } catch (err) {
+      if (err instanceof PhotoMissingError) {
+        return NextResponse.json({ error: "Photo not found" }, { status: 404 });
+      }
+      if (err instanceof PhotoUpstreamError) {
+        return NextResponse.json({ error: "Could not load stored photo" }, { status: 502 });
+      }
+      throw err;
     }
-
-    const source = storedPhotoFetchTarget(photo.dataUrl, req.url);
-    if (!source) {
-      return NextResponse.json({ error: "Photo not found" }, { status: 404 });
-    }
-    const upstream = await fetch(source);
-    if (!upstream.ok) {
-      return NextResponse.json(
-        { error: "Could not load stored photo" },
-        { status: 502 }
-      );
-    }
-    const bytes = Buffer.from(await upstream.arrayBuffer());
-    return new NextResponse(new Uint8Array(bytes), {
-      headers: {
-        "Content-Type": upstream.headers.get("content-type") || "image/jpeg",
-        "Cache-Control": "private, max-age=60",
-      },
-    });
   } catch (err) {
     return errorResponse(err, "Failed to load photo");
   }

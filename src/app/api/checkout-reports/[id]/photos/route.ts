@@ -18,6 +18,8 @@ import {
   sessionGrantsOffice,
 } from "@/lib/server/request-auth";
 import { RequestError } from "@/lib/server/api-error";
+import { schedulePhotoStorageAlert } from "@/lib/server/photo-storage-alert";
+import { PhotoStorageDownError } from "@/lib/photo-storage-down";
 import { assertPhotoDataUrl } from "@/lib/server/photo-store";
 import { PHOTO_ANGLES, PhotoAngle } from "@/lib/types";
 import { photoSavedLog } from "@/lib/photo-log";
@@ -216,6 +218,7 @@ export async function POST(
     );
     return NextResponse.json({ report: toClientReport(finished) });
   } catch (err) {
+    if (err instanceof PhotoStorageDownError) schedulePhotoStorageAlert(err.reason);
     return errorResponse(err, "Failed to save photo", ctx);
   }
 }

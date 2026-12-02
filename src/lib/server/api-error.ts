@@ -6,6 +6,11 @@ import { SharedBackendError } from "./checkout-repo";
 import { PhotoValidationError } from "./photo-store";
 import { formatClientErrorLog, type ApiErrorContext } from "@/lib/api-log";
 import { driverSafeCreateError, isIntegerSyntaxDbError } from "@/lib/odometer-input";
+import {
+  PHOTO_STORAGE_DOWN_CODE,
+  PHOTO_STORAGE_DRIVER_COPY,
+  PhotoStorageDownError,
+} from "@/lib/photo-storage-down";
 
 export type { ApiErrorContext };
 
@@ -23,6 +28,15 @@ export function errorResponse(
   fallback: string,
   ctx?: ApiErrorContext
 ): NextResponse {
+  if (err instanceof PhotoStorageDownError) {
+    console.error(
+      `[api] photo storage down${ctx?.reportId ? ` report=${ctx.reportId}` : ""} reason=${err.reason}`
+    );
+    return NextResponse.json(
+      { error: PHOTO_STORAGE_DRIVER_COPY, code: PHOTO_STORAGE_DOWN_CODE },
+      { status: 503 }
+    );
+  }
   const safe = driverSafeCreateError(err, fallback);
   if (safe) {
     if (isIntegerSyntaxDbError(err)) {

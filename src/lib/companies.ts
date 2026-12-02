@@ -1,8 +1,8 @@
 import {
-  ChecklistId,
-  Company,
+  type ChecklistId,
+  type Company,
   PHOTO_ANGLES,
-  PhotoStep,
+  type PhotoStep,
   walkaroundPhotoSteps,
 } from "./types";
 

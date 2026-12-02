@@ -1,4 +1,5 @@
 import { errorResponse } from "@/lib/server/api-error";
+import { clientPhotoSrc } from "@/lib/photo-url";
 import { spotCheckPicks } from "@/lib/known-damage";
 import { parseReportedDamageId } from "@/lib/on-file-damage";
 import { tallyWindows } from "@/lib/driver-tally";
@@ -49,7 +50,11 @@ export async function GET(req: Request) {
         angle: String(row.angle),
         reviewKind: row.review_kind ? String(row.review_kind) : undefined,
         known: known.get(String(row.known_damage_id)) ?? reportedAsKnown(String(row.known_damage_id), String(row.vehicle_id)),
-        photoSrc: `/api/checkout-reports/${encodeURIComponent(String(row.report_id))}/photos/${encodeURIComponent(String(row.angle))}`,
+        photoSrc: clientPhotoSrc(
+          String(row.report_id),
+          String(row.angle),
+          typeof row.photo_url === "string" ? row.photo_url : undefined
+        ),
       })),
       week,
       count

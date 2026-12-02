@@ -1,6 +1,7 @@
 import { del, get, put } from "@vercel/blob";
 import { mkdir, writeFile } from "fs/promises";
 import path from "path";
+import { toPhotoStorageDownError } from "../photo-storage-down";
 import { checkoutObjectPath } from "./org-scope";
 import {
   hasBlobToken,
@@ -73,17 +74,23 @@ export async function persistCheckoutPhoto(
   if (token) {
     // New photos go to the private store. The old store is public and rejects
     // private uploads, so PRIVATE_BLOB_READ_WRITE_TOKEN wins when it is set.
-    const blob = await put(filename, buffer, {
-      access: "private",
-      token,
-      contentType: contentType.includes("png")
-        ? "image/png"
-        : contentType.includes("webp")
-          ? "image/webp"
-          : "image/jpeg",
-      addRandomSuffix: true,
-    });
-    return blob.url;
+    try {
+      const blob = await put(filename, buffer, {
+        access: "private",
+        token,
+        contentType: contentType.includes("png")
+          ? "image/png"
+          : contentType.includes("webp")
+            ? "image/webp"
+            : "image/jpeg",
+        addRandomSuffix: true,
+      });
+      return blob.url;
+    } catch (err) {
+      const down = toPhotoStorageDownError(err);
+      if (down) throw down;
+      throw err;
+    }
   }
 
   if (isLocalSharedStoreEnabled()) {

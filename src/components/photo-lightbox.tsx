@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, Maximize2, X } from "lucide-react";
 import { normalizeChangeBox } from "@/lib/photo-box";
+import { photoThumbSrc } from "@/lib/photo-url";
 import { changeBoxStyle, coverImageRect, type CoverRect, type ViewerBox, type ViewerSlide } from "@/lib/photo-viewer";
 
 export type LightboxPhoto = ViewerSlide;
@@ -82,7 +83,7 @@ export function OfficePhotoThumb({
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         ref={imgRef}
-        src={src}
+        src={photoThumbSrc(src)}
         alt={label}
         loading="lazy"
         decoding="async"

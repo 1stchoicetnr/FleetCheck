@@ -43,6 +43,7 @@ import {
 import { submitCheckoutFromDraft } from "@/lib/checkout-outbox";
 import { driverUploadMessage } from "@/lib/delivery-status";
 import { isDriverFixableOutboxError } from "@/lib/checkout-missing";
+import { isPhotoStorageDownMessage, PHOTO_STORAGE_DRIVER_COPY } from "@/lib/photo-storage-down";
 import { isOdometerFixableMessage, odometerStartError, parseOdometerInput } from "@/lib/odometer-input";
 import { isGenericDriverName } from "@/lib/driver-name";
 import {
@@ -547,25 +548,28 @@ function CheckoutCapturePage() {
 
   if (savedOnPhone && !completed) {
     const needsSignIn = submitError.includes("Sign in first");
-    const needsFix = isDriverFixableOutboxError(submitError);
+    const storageDown = isPhotoStorageDownMessage(submitError);
+    const needsFix = !storageDown && isDriverFixableOutboxError(submitError);
     return (
       <div className="min-h-screen bg-gray-50">
         <AppHeader title={needsFix ? "Not sent" : "Didn't finish uploading"} backHref="/dashboard" />
         <div className="max-w-lg mx-auto px-4 py-8 space-y-4">
           <div className="rounded-2xl border-2 border-amber-500 bg-amber-50 px-4 py-4 text-amber-950 space-y-3">
             <h2 className="text-xl font-bold">
-              {needsFix ? "Not sent" : "This check did not finish uploading"}
+              {needsFix ? "Not sent" : storageDown ? "Saved on this phone" : "This check did not finish uploading"}
             </h2>
             <p className="text-sm">
               {formatUnitLabel(vehicle.unitNumber, vehicle.plate)} — {draft.year} {draft.make}{" "}
               {draft.model}
             </p>
             <p className="text-sm leading-relaxed">
-              {needsSignIn
-                ? "It is still on this phone. Sign in, then retry. That will not create a second report."
-                : "It is still on this phone, including any photos that are still waiting. Retry will not create a second report."}
+              {storageDown
+                ? PHOTO_STORAGE_DRIVER_COPY
+                : needsSignIn
+                  ? "It is still on this phone. Sign in, then retry. That will not create a second report."
+                  : "It is still on this phone, including any photos that are still waiting. Retry will not create a second report."}
             </p>
-            {submitError && <p className="text-sm font-medium">{submitError}</p>}
+            {submitError && !storageDown && <p className="text-sm font-medium">{submitError}</p>}
             {needsFix && (
               <Button
                 size="lg"

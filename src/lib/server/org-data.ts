@@ -909,6 +909,7 @@ export async function listSameAsBeforeAnswers(db: OrgDb, orgId: string, start: s
   return db.query(
     `SELECT r.id AS report_id, r.vehicle_id, r.unit_number, r.plate, r.driver_name, r.completed_at,
        elem.value->>'angle' AS angle,
+       elem.value->>'dataUrl' AS photo_url,
        elem.value->>'knownDamageId' AS known_damage_id,
        elem.value->>'knownDamageAnsweredAt' AS answered_at,
        elem.value->'damageReview'->>'kind' AS review_kind
