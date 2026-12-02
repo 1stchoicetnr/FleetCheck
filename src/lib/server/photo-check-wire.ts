@@ -27,6 +27,11 @@ export async function photoCheckSpend(orgId: string): Promise<{ spend: number; c
         calls += 1;
       }
     }
+    const sticker = r.inspectionForm?.captureNote?.unitSticker;
+    if (sticker?.at && sticker.at >= since) {
+      spend += sticker.costUsd || 0;
+      calls += 1;
+    }
   }
   return { spend, calls };
 }
@@ -79,8 +84,8 @@ async function checkNow(orgId: string, reportId: string): Promise<void> {
       const angles = suppressPhotoFindings({
         vehicleId: report.vehicleId,
         findings,
-        onFile: onFileDamage(earlier, known, asOf),
-        decisions: priorPhotoCheckDecisions(earlier, report.id, asOf),
+        onFile: onFileDamage(earlier, known, asOf, report.odometer),
+        decisions: priorPhotoCheckDecisions(earlier, report.id, asOf, report.odometer),
       });
       if (angles.length) {
         console.info(`[photo-check] already on file report=${reportId} angles=${angles.join(",")}`);

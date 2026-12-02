@@ -1,4 +1,6 @@
 import { damageDescriptionsMatch, type OnFileDamage } from "./on-file-damage.ts";
+import { baselineHeld } from "./capture-note.ts";
+import { odometerNearEnough } from "./odometer-range.ts";
 
 /**
  * A photo-check finding is already on file when this unit already has the
@@ -57,18 +59,24 @@ export function priorPhotoCheckDecisions(
   history: readonly {
     id: string;
     completedAt: string;
+    odometer?: number;
+    reviewedAt?: string | null;
+    inspectionForm?: { captureNote?: import("./capture-note.ts").CaptureNote | null } | null;
     photos: readonly {
       angle: string;
       photoCheck?: { summary?: string; review?: { verdict?: string } };
     }[];
   }[],
   currentReportId: string,
-  asOf: string
+  asOf: string,
+  currentOdometer?: number
 ): Array<{ angle: string; summary: string }> {
   const now = Date.parse(asOf);
   const out: Array<{ angle: string; summary: string }> = [];
   for (const check of history) {
     if (check.id === currentReportId) continue;
+    if (baselineHeld(check)) continue;
+    if (!odometerNearEnough(currentOdometer, check.odometer)) continue;
     const at = Date.parse(check.completedAt);
     if (!Number.isFinite(at) || (Number.isFinite(now) && at > now)) continue;
     for (const photo of check.photos) {

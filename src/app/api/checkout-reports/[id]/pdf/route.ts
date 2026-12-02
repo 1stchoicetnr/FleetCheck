@@ -1,6 +1,7 @@
 import { errorResponse } from "@/lib/server/api-error";
 import { getPublicCompanySettings, getReport, listVehicleReports } from "@/lib/server/checkout-repo";
 import { beforeAfterPairs, beforeCaption, spotText } from "@/lib/damage-before-after";
+import { odometerNearEnough } from "@/lib/odometer-range";
 import { formatCheckoutTime } from "@/lib/checkout-slack";
 import { answerLabel } from "@/lib/known-damage";
 import { listKnownDamage } from "@/lib/server/known-damage-repo";
@@ -41,9 +42,11 @@ export async function GET(
       const known = await listKnownDamage(auth.orgId, report.vehicleId).catch(() => []);
       for (const photo of answered) {
         const item = known.find((k) => k.id === photo.knownDamageId);
-        const source = item?.sourceReportId
+        const loaded = item?.sourceReportId
           ? await getReport(auth.orgId, item.sourceReportId).catch(() => undefined)
           : undefined;
+        const source =
+          loaded && odometerNearEnough(report.odometer, loaded.odometer) ? loaded : undefined;
         const review = photo.damageReview
           ? ` · Office: ${photo.damageReview.kind === "false_report" ? "Not new" : "Actually new"}`
           : "";

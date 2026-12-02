@@ -1,3 +1,4 @@
+import { parseOdometerInput } from "@/lib/odometer-input";
 import { errorResponse } from "@/lib/server/api-error";
 import { priorReportForClient } from "@/lib/photo-url";
 import { NextRequest, NextResponse } from "next/server";
@@ -25,7 +26,10 @@ export async function GET(req: NextRequest) {
     // Default 2 (compare tab). Before/after photos look further back, capped at 20.
     const asked = Number(req.nextUrl.searchParams.get("limit"));
     const limit = Number.isInteger(asked) && asked > 0 ? Math.min(asked, 20) : 2;
-    const reports = await getPriorReports(auth.orgId, vehicleId, currentId, limit);
+    const rawReading = req.nextUrl.searchParams.get("odometer");
+    const parsedReading = rawReading ? parseOdometerInput(rawReading) : null;
+    const reading = parsedReading?.ok ? parsedReading.miles : undefined;
+    const reports = await getPriorReports(auth.orgId, vehicleId, currentId, limit, reading);
     return NextResponse.json(
       { reports: reports.map(priorReportForClient) },
       { headers: { "Cache-Control": "no-store" } }

@@ -17,6 +17,9 @@ import {
   slackAlreadyHasCheckout,
 } from "@/lib/checkout-completion";
 import { odometerForStorage } from "@/lib/odometer-input";
+import { assessMileage, mileageOverrideAllowed, odometerNearEnough, readingIsImpossible } from "@/lib/odometer-range";
+import { type CaptureNote } from "@/lib/capture-note";
+import { unitKey } from "@/lib/photo-check";
 import { displayPlate, generateId } from "@/lib/utils";
 import {
   CheckoutReport,
@@ -758,7 +761,9 @@ export async function getPriorReports(
   orgId: string,
   vehicleId: string,
   currentId?: string,
-  limit = 2
+  limit = 2,
+  /** Reading on a check that is not stored yet. Ignored when `currentId` is set. */
+  reading?: number
 ): Promise<CheckoutReport[]> {
   const mode = assertConfigured();
   const reports =
@@ -767,7 +772,13 @@ export async function getPriorReports(
       : (await localListReports()).filter(
           (report) => report.vehicleId === vehicleId && !report.archivedAt
         );
-  if (!currentId) return reports.slice(0, limit);
+  if (!currentId) {
+    if (reading == null || !Number.isFinite(reading)) return reports.slice(0, limit);
+    return [...reports]
+      .filter((report) => odometerNearEnough(reading, report.odometer))
+      .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt))
+      .slice(0, limit);
+  }
   const current =
     reports.find((report) => report.id === currentId) ?? (await getReport(orgId, currentId));
   if (!current) return reports.slice(0, limit);
@@ -791,7 +802,13 @@ async function reportForIdempotencyKey(
 
 export async function createReport(
   orgId: string,
-  input: CheckoutReportInput
+  input: CheckoutReportInput,
+  options?: {
+    actor?: { role?: string | null; name?: string; userId?: string | null };
+    /** Office tapped "Yes, this mileage is right". Ignored for a driver. */
+    mileageConfirmed?: boolean;
+    unitSticker?: { unit?: string; confidence?: number; angle?: string; overridden?: boolean; costUsd?: number };
+  }
 ): Promise<CheckoutReport> {
   const mode = assertConfigured();
   if (input.idempotencyKey) {
@@ -857,10 +874,54 @@ export async function createReport(
       year: input.year,
     });
   }
+  const actor = {
+    by: options?.actor?.name?.trim() || "Office",
+    ...(options?.actor?.userId ? { byUserId: options.actor.userId } : {}),
+    at: now,
+  };
+  let mileageOverride: CaptureNote["mileageOverride"];
+  if (vehicle.lastMileage != null && readingIsImpossible(input.odometer, vehicle.lastMileage)) {
+    if (!mileageOverrideAllowed(options?.actor?.role, options?.mileageConfirmed)) {
+      const mates = await listVehicles(orgId, input.companyId);
+      const verdict = assessMileage({
+        entered: input.odometer,
+        lastMileage: vehicle.lastMileage,
+        vehicleId: vehicle.id,
+        fleetId: vehicle.fleetId,
+        units: mates,
+      });
+      if (verdict.blocked && verdict.message) {
+        throw new SharedBackendError(verdict.message, 400);
+      }
+    } else {
+      mileageOverride = actor;
+    }
+  }
+  const seenUnit = unitKey(options?.unitSticker?.unit);
+  const stickerConfidence = options?.unitSticker?.confidence;
+  const expectedUnit = unitKey(input.unitNumber || vehicle.unitNumber);
+  const captureNote: CaptureNote = {};
+  if (seenUnit && typeof stickerConfidence === "number" && stickerConfidence >= 0 && stickerConfidence <= 1) {
+    const cost = options?.unitSticker?.costUsd;
+    captureNote.unitSticker = {
+      unit: seenUnit,
+      confidence: Math.round(stickerConfidence * 100) / 100,
+      ...(options?.unitSticker?.angle ? { angle: options.unitSticker.angle.slice(0, 40) } : {}),
+      at: now,
+      ...(typeof cost === "number" && cost >= 0 && cost < 1 ? { costUsd: cost } : {}),
+    };
+    if (options?.unitSticker?.overridden && expectedUnit && seenUnit !== expectedUnit) {
+      captureNote.unitOverride = actor;
+    }
+  }
+  if (mileageOverride) captureNote.mileageOverride = mileageOverride;
   const plate = displayPlate(input.plate || vehicle.plate || input.unitNumber);
   const stamped = withAppResult({
     ...inspection.form,
     inspectedAt: inspection.form.inspectedAt || now,
+    ...(captureNote.unitSticker || captureNote.unitOverride || captureNote.mileageOverride
+      ? { captureNote }
+      : {}),
   });
   const photoSteps = photoStepsForClient(
     { idempotencyKey: input.idempotencyKey, createdAt: now },

@@ -21,6 +21,8 @@ import { postAshleySlackDm } from "@/lib/ashley-slack";
 import { repeatProblemNote } from "@/lib/driver-tally";
 import { repeatedIssues } from "@/lib/repeat-issues";
 import { formatUnitLabel } from "@/lib/utils";
+import { driverUnitLabel } from "@/lib/driver-unit";
+import { captureNoteOf, wrongUnitHold } from "@/lib/capture-note";
 import { withoutKnownDamage } from "@/lib/known-damage";
 import { formatCheckoutTime } from "@/lib/checkout-slack";
 import { photoAngleLabel } from "@/lib/photo-flags";
@@ -198,6 +200,31 @@ async function postRepairSlack(
   });
 }
 
+async function insertReviewAlert(
+  orgId: string,
+  mode: ReturnType<typeof sharedBackendMode>,
+  report: CheckoutReport,
+  id: string,
+  message: string
+): Promise<void> {
+  if (mode === "unconfigured") return;
+  const existing = mode === "postgres" ? await pgListAlerts(orgId, true) : await localListAlerts(true);
+  if (existing.some((alert) => alert.id === id)) return;
+  const alert: SharedOfficeAlert = {
+    id,
+    type: "wrong_unit",
+    message,
+    vehicleId: report.vehicleId,
+    vehiclePlate: driverUnitLabel(report.unitNumber),
+    actorName: report.driverName,
+    reportId: report.id,
+    createdAt: new Date().toISOString(),
+    read: false,
+  };
+  if (mode === "postgres") await pgInsertAlert(orgId, alert);
+  else await localInsertAlert(alert);
+}
+
 /**
  * Create in-app alerts for damage / needs repair and post them when a webhook is set.
  * Damage the driver confirmed as known ("Same as before") is left out, so a
@@ -209,6 +236,30 @@ export async function recordCheckoutAlerts(
 ): Promise<void> {
   const mode = sharedBackendMode();
   if (mode === "unconfigured") return;
+  const note = captureNoteOf(checked);
+  if (note?.mileageOverride && !checked.reviewedAt) {
+    await insertReviewAlert(
+      orgId,
+      mode,
+      checked,
+      `${checked.id}:mileage_override`,
+      `${note.mileageOverride.by} confirmed a mileage far from the last reading on ${driverUnitLabel(checked.unitNumber)}. It stays out of before/after until this check is reviewed.`
+    );
+  }
+  if (wrongUnitHold(checked)) {
+    const seen = note?.unitSticker?.unit;
+    const who = note?.unitOverride?.by ?? "Someone";
+    await insertReviewAlert(
+      orgId,
+      mode,
+      checked,
+      `${checked.id}:wrong_unit`,
+      seen
+        ? `Wrong unit? The photo looks like ${driverUnitLabel(seen)}, and ${who} kept ${driverUnitLabel(checked.unitNumber)}. Damage waits until this check is reviewed.`
+        : `Wrong unit? ${who} kept ${driverUnitLabel(checked.unitNumber)} after the photo showed a different number. Damage waits until this check is reviewed.`
+    );
+    return;
+  }
   let report = withoutKnownDamage(checked);
   let history: CheckoutReport[] | undefined;
   // Damage already on file for this unit (known, or reported earlier and not
@@ -219,7 +270,12 @@ export async function recordCheckoutAlerts(
     const known = await listKnownDamage(orgId, report.vehicleId).catch(() => []);
     const split = splitNewDamage(
       report,
-      onFileDamage(history.filter((item) => item.id !== report.id), known, report.completedAt || new Date().toISOString())
+      onFileDamage(
+        history.filter((item) => item.id !== report.id),
+        known,
+        report.completedAt || new Date().toISOString(),
+        report.odometer
+      )
     );
     if (split.repeats.length) {
       console.info(

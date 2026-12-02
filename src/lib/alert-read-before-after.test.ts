@@ -119,6 +119,53 @@ test("before is the latest earlier check that has that slot; later checks never 
   assert.equal(beforeCaption(pair, fmt), "Before · 2026-11-18 · Amber");
 });
 
+test("a check kept after a unit or mileage warning is not the before photo until office reviews it", () => {
+  const now = check("today", "2026-12-02T16:00:00Z", {
+    vehicleId: "v9",
+    odometer: 156_900,
+    photos: [{ angle: "front", dataUrl: "today", flaggedDamage: true, damageNote: "Dent" }],
+  });
+  const held = check("held", "2026-12-01T16:00:00Z", {
+    vehicleId: "v9",
+    odometer: 156_800,
+    inspectionForm: { captureNote: { mileageOverride: { by: "Ashley", at: "2026-12-01T16:00:00Z" } } } as never,
+    photos: [{ angle: "front", dataUrl: "held" }],
+  });
+  const reviewed = check("reviewed", "2026-11-20T16:00:00Z", {
+    vehicleId: "v9",
+    odometer: 156_200,
+    reviewedAt: "2026-11-21T16:00:00Z",
+    inspectionForm: { captureNote: { mileageOverride: { by: "Ashley", at: "2026-11-20T16:00:00Z" } } } as never,
+    photos: [{ angle: "front", dataUrl: "reviewed" }],
+  });
+  const [pair] = beforeAfterPairs(now, [held, reviewed]);
+  assert.equal(pair.before?.reportId, "reviewed");
+});
+
+test("a same-unit check with a far odometer is not the before photo", () => {
+  const now = check("today", "2026-12-02T16:00:00Z", {
+    vehicleId: "v9",
+    odometer: 156_900,
+    photos: [{ angle: "front", dataUrl: "today-front", flaggedDamage: true, damageNote: "Dent" }],
+  });
+  const history = [
+    check("misfile", "2026-12-01T13:51:00Z", {
+      vehicleId: "v9",
+      odometer: 237_658,
+      photos: [{ angle: "front", dataUrl: "wrong-car" }],
+    }),
+    check("real", "2026-11-20T16:00:00Z", {
+      vehicleId: "v9",
+      odometer: 156_400,
+      driverName: "Mike",
+      photos: [{ angle: "front", dataUrl: "real-front" }],
+    }),
+  ];
+  const [pair] = beforeAfterPairs(now, history);
+  assert.equal(pair.before?.reportId, "real");
+  assert.equal(pair.before?.driverName, "Mike");
+});
+
 test("two units of the same model do not share a before photo", () => {
   const now = check("u11", "2026-11-27T18:11:00Z", {
     vehicleId: "v11",

@@ -1,3 +1,5 @@
+import { isMileageBlockMessage } from "./odometer-range.ts";
+
 /**
  * Odometer readings are stored in an INT column. A decimal such as 0.36513
  * used to pass the form, then fail the insert and retry forever.
@@ -148,6 +150,7 @@ export function odometerForStorage(value: unknown): number {
 export function isOdometerFixableMessage(message: string | undefined): boolean {
   const text = (message ?? "").trim();
   if (!text) return false;
+  if (isMileageBlockMessage(text)) return true;
   return /^odometer must be a whole number\b/i.test(text) || /whole-number odometer/i.test(text);
 }
 

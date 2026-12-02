@@ -71,6 +71,8 @@ function transport() {
         signatureDataUrl: item.signatureDataUrl,
         signedAt: item.signedAt,
         idempotencyKey: item.id,
+        mileageConfirmed: item.mileageConfirmed,
+        unitSticker: item.unitSticker,
         ...originalDriverFields(item),
       });
     },
@@ -204,6 +206,8 @@ export async function submitCheckoutFromDraft(input: {
     Record<PhotoAngle, PhotoFlagState>
   >;
   onProgress?: (message: string, percent: number) => void;
+  mileageConfirmed?: boolean;
+  unitSticker?: { unit: string; confidence: number; angle?: string; overridden?: boolean; costUsd?: number };
 }): Promise<
   | { state: "sent"; report: CheckoutReport }
   | { state: "saved"; pending: number; error?: string }
@@ -285,6 +289,8 @@ export async function submitCheckoutFromDraft(input: {
     signatureDataUrl: input.signatureDataUrl,
     signedAt: input.signedAt,
     photos,
+    mileageConfirmed: input.mileageConfirmed,
+    unitSticker: input.unitSticker,
   };
   const item = mergeOutboxAttempt(await getCheckoutOutboxItem(key), next);
   await saveCheckoutOutboxItem(item);
@@ -346,6 +352,8 @@ export async function submitCheckoutFromDraft(input: {
       signatureDataUrl: item.signatureDataUrl,
       signedAt: item.signedAt,
       idempotencyKey: item.id,
+      mileageConfirmed: item.mileageConfirmed,
+      unitSticker: item.unitSticker,
       ...originalDriverFields(item),
     });
     return { state: "sent", report };

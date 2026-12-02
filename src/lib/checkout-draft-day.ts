@@ -1,4 +1,5 @@
 import { freshCheckoutDraftId } from "./checkout-idempotency";
+import { driverUnitLabel } from "./driver-unit";
 import { calendarDayInZone } from "./rollout-slate";
 
 /** Driver-facing dates use Pacific time, including across midnight. */
@@ -207,7 +208,7 @@ export function previousDayOutboxMessage(
 ): string | null {
   const when = outboxActivityIso(item);
   if (!when || !draftIsPreviousPacificDay({ signedAt: when }, now)) return null;
-  const unit = item.unitNumber?.trim().replace(/^#/, "");
-  const subject = unit ? `Yesterday's Unit ${unit} check` : "Yesterday's check";
+  const unit = item.unitNumber?.trim() ? driverUnitLabel(item.unitNumber) : "";
+  const subject = unit && unit !== "Unknown unit" ? `Yesterday's ${unit} check` : "Yesterday's check";
   return `${subject} is still sending. Tap Finish sending. This won't create a second report.`;
 }

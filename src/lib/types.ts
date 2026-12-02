@@ -187,6 +187,19 @@ export interface CheckoutDraft {
   signedAt?: string;
   /** Copied onto the draft so the check can continue with no signal. */
   unitNumber?: string;
+  /** Vehicle id the driver confirmed is the car in front of them. */
+  confirmedVehicleId?: string;
+  /** `${vehicleId}:${miles}` after Office taps "Yes, this mileage is right". */
+  mileageConfirmedKey?: string;
+  /** Painted unit number read from a walkaround photo. */
+  unitRead?: {
+    angle: PhotoAngle;
+    status: "match" | "mismatch" | "skipped";
+    unit?: string;
+    confidence?: number;
+    costUsd?: number;
+    overridden?: boolean;
+  };
   plate?: string;
   companyName?: string;
   checklistId?: ChecklistId;
@@ -412,7 +425,8 @@ export type AlertEventType =
   | "check_in_completed"
   | "check_out_completed"
   | "repeat_problem"
-  | "photo_check";
+  | "photo_check"
+  | "wrong_unit";
 
 export interface FleetAlert {
   id: string;
@@ -434,6 +448,7 @@ export const ALERT_TYPE_LABELS: Record<AlertEventType, string> = {
   check_in_completed: "Check In",
   check_out_completed: "Check Out",
   photo_check: "Found by photo check",
+  wrong_unit: "Needs review",
   repeat_problem: "Repeat problem",
 };
 

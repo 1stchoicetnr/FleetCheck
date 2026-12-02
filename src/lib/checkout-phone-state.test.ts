@@ -24,7 +24,7 @@ const BASE_ID = "cr-company-vehicle-8-check_out-chris";
 const SENT_ID = "1795614859689-9z1yfi2";
 
 const YESTERDAY_COPY =
-  "Yesterday's Unit 8 check is still sending. Tap Finish sending. This won't create a second report.";
+  "Yesterday's Unit #8 check is still sending. Tap Finish sending. This won't create a second report.";
 
 function queued(overrides: Partial<CheckoutOutboxItem> = {}): CheckoutOutboxItem {
   return {

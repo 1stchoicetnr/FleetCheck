@@ -11,6 +11,7 @@ export type CheckoutBlocker =
   | { kind: "precheck"; text: string }
   | { kind: "photo"; angle: PhotoAngle; text: string }
   | { kind: "closeup"; angle: PhotoAngle; text: string }
+  | { kind: "unit"; text: string }
   | { kind: "signature"; text: string };
 
 export interface CheckoutBlockerInput {
@@ -27,6 +28,8 @@ export interface CheckoutBlockerInput {
   /** Driver tapped "Done with photos" on the last step. */
   photosReady: boolean;
   signed: boolean;
+  /** Painted unit number does not match, or the read is still in flight. */
+  unitHold?: string | null;
 }
 
 export function checkoutBlockers(input: CheckoutBlockerInput): CheckoutBlocker[] {
@@ -55,6 +58,7 @@ export function checkoutBlockers(input: CheckoutBlockerInput): CheckoutBlocker[]
       out.push({ kind: "closeup", angle: gap.angle, text: closeUpGapText(labelOf(gap.angle), gap) });
     }
   }
+  if (input.unitHold) out.push({ kind: "unit", text: input.unitHold });
   if (!input.signed) out.push({ kind: "signature", text: "Sign your name" });
   return out;
 }
@@ -69,5 +73,8 @@ export function blockerButtonLabel(blockers: readonly CheckoutBlocker[]): string
     const n = blockers.filter((b) => b.kind === "closeup").length;
     return n === 1 ? "1 damage close-up left" : `${n} damage close-ups left`;
   }
-  return "Sign above to continue";
+  if (first.kind === "unit") return "Confirm the unit first";
+  if (first.kind === "signature") return "Sign above to continue";
+  const neverKind: never = first;
+  return neverKind;
 }

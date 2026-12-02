@@ -97,7 +97,8 @@ export interface SharedOfficeAlert {
     | "status_needs_work"
     | "status_out_of_service"
     | "repeat_problem"
-    | "photo_check";
+    | "photo_check"
+    | "wrong_unit";
   message: string;
   vehicleId: string;
   vehiclePlate: string;

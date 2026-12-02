@@ -256,3 +256,26 @@ test("a suppressed photo-check finding is saved and not alerted; a different spo
   assert.match(alerts[0].message, /door dent/);
   assert.doesNotMatch(alerts[0].message, /bumper damage/);
 });
+
+test("a photo-check decision from a far odometer is not an already-on-file baseline", () => {
+  const decisions = priorPhotoCheckDecisions(
+    [
+      {
+        id: "misfile",
+        completedAt: "2026-12-01T13:51:00Z",
+        odometer: 237_658,
+        photos: [{ angle: "front", photoCheck: { summary: "bumper scrape", review: { verdict: "dismissed" } } }],
+      },
+      {
+        id: "real",
+        completedAt: "2026-11-20T16:00:00Z",
+        odometer: 156_400,
+        photos: [{ angle: "front", photoCheck: { summary: "door dent", review: { verdict: "confirmed" } } }],
+      },
+    ],
+    "today",
+    "2026-12-02T16:00:00Z",
+    156_900
+  );
+  assert.deepEqual(decisions, [{ angle: "front", summary: "door dent" }]);
+});

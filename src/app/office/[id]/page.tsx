@@ -386,6 +386,19 @@ export default function OfficeReportDetailPage() {
                     {formatUnitLabel(report.unitNumber, report.plate ?? vehicle?.plate)} — {report.year}{" "}
                     {report.make} {report.model}
                   </CardTitle>
+                  {!report.reviewedAt &&
+                    (report.inspectionForm?.captureNote?.unitOverride ||
+                      report.inspectionForm?.captureNote?.mileageOverride) && (
+                      <p className="mt-2 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                        Kept after a mileage or unit warning
+                        {report.inspectionForm.captureNote?.unitOverride
+                          ? ` by ${report.inspectionForm.captureNote.unitOverride.by}`
+                          : report.inspectionForm.captureNote?.mileageOverride
+                            ? ` by ${report.inspectionForm.captureNote.mileageOverride.by}`
+                            : ""}
+                        . It stays out of before/after until you review it.
+                      </p>
+                    )}
                   <p className="text-sm text-gray-500">
                     {company?.name ?? "Company"} ·{" "}
                     {report.type === "check_out" ? "Check out" : "Check in"}
@@ -1032,7 +1045,10 @@ function OnFileOnThisCheck({
   history: CheckoutReport[];
   known: KnownDamageItem[];
 }) {
-  const { repeats } = splitNewDamage(report, onFileDamage(history, known, report.completedAt));
+  const { repeats } = splitNewDamage(
+    report,
+    onFileDamage(history, known, report.completedAt, report.odometer)
+  );
   if (!repeats.length) return null;
   return (
     <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900 space-y-1">
