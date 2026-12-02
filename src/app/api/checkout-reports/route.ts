@@ -221,7 +221,7 @@ export async function POST(req: NextRequest) {
       completedAt,
       idempotencyKey:
         typeof body.idempotencyKey === "string" ? body.idempotencyKey : undefined,
-    });
+    }, { allowFarOdometer: sessionGrantsOffice(auth) });
     const origin = slackLinkOrigin(req);
     if (!body.idempotencyKey) {
       // Old cached app (before Oct 20). It creates the check with no photos,

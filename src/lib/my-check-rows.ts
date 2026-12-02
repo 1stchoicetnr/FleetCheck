@@ -1,7 +1,7 @@
 import { previousDayOutboxMessage } from "./checkout-draft-day";
 import { reconcileOutboxWithServer, type ServerCheckStatus } from "./checkout-reconcile";
 import { isBeforeRolloutSlate } from "./rollout-slate";
-import { formatUnitLabel } from "./utils";
+import { driverUnitWithPlate } from "./driver-unit";
 
 export interface MyCheckOutbox {
   id: string;
@@ -59,7 +59,7 @@ export function buildMyCheckRows(input: {
     if (item.serverReportId) waitingIds.add(item.serverReportId);
     byId.set(item.serverReportId || item.id, {
       id: item.serverReportId || item.id,
-      title: formatUnitLabel(item.unitNumber, item.plate),
+      title: driverUnitWithPlate(item.unitNumber, item.plate),
       detail: `${item.year} ${item.make} ${item.model}`,
       createdAt: item.createdAt,
       localOnly: !item.serverReportId,
@@ -88,7 +88,7 @@ export function buildMyCheckRows(input: {
 function rowFromReport(report: MyCheckSource): MyCheckRow {
   return {
     id: report.id,
-    title: formatUnitLabel(report.unitNumber, report.plate),
+    title: driverUnitWithPlate(report.unitNumber, report.plate),
     detail: `${report.year ?? ""} ${report.make ?? ""} ${report.model ?? ""}`.trim(),
     createdAt: report.createdAt,
     sentAt: report.sentAt || undefined,

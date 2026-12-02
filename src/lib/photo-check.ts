@@ -1,4 +1,5 @@
 import { damageItemKeys } from "./damage-keys.ts";
+import { odometerNearEnough } from "./odometer-range.ts";
 import { damageCompareAngles } from "./damage-before-after.ts";
 import { cleanKnownDamageInput, withoutKnownDamage, type KnownDamageInput } from "./known-damage.ts";
 import { normalizeChangeBox, type ChangeBox } from "./photo-box.ts";
@@ -129,6 +130,8 @@ export interface HistoryCheck {
   /** Set on a stored check. Two checks compare only when this matches. */
   vehicleId?: string;
   completedAt: string;
+  /** When both checks have one, a far reading is not this unit's baseline. */
+  odometer?: number;
   driverName: string;
   photos: readonly HistoryPhoto[];
   inspectionForm?: import("./inspection-form.ts").CheckoutInspectionForm | null;
@@ -156,6 +159,7 @@ export function lastCleanPhoto(report: HistoryCheck, history: readonly HistoryCh
     .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt));
   for (const check of earlier) {
     if (!sameVehicle(report, check)) continue;
+    if (!odometerNearEnough(report.odometer, check.odometer)) continue;
     const photo = check.photos.find((p) => p.angle === angle && p.dataUrl);
     if (!photo) continue;
     const damaged = damageCompareAngles(damageItemKeys(withoutKnownDamage(check)));
@@ -186,7 +190,7 @@ export function photoCheckPlan(
     if (knownItem) {
       const source = history.find((c) => c.id === knownItem.sourceReportId && sameVehicle(report, c));
       const knownPhoto = source?.photos.find((p) => p.angle === angle && p.dataUrl);
-      if (source && knownPhoto) {
+      if (source && knownPhoto && odometerNearEnough(report.odometer, source.odometer)) {
         baseline = { reportId: source.id, dataUrl: knownPhoto.dataUrl, completedAt: source.completedAt, driverName: source.driverName, kind: "known" };
       }
     }

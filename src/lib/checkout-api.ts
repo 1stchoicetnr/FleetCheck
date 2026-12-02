@@ -437,11 +437,13 @@ export async function fetchCheckoutReport(
 export async function fetchPriorReports(
   vehicleId: string,
   currentId?: string,
-  limit?: number
+  limit?: number,
+  odometer?: number
 ): Promise<CheckoutReport[]> {
   const params = new URLSearchParams({ vehicleId });
   if (currentId) params.set("currentId", currentId);
   if (limit) params.set("limit", String(limit));
+  if (odometer != null && Number.isFinite(odometer)) params.set("odometer", String(odometer));
   const data = await api<{ reports: CheckoutReport[] }>(
     `/api/checkout-reports/priors?${params.toString()}`
   );

@@ -1,4 +1,5 @@
 import { SIDE_PHOTO_ANGLE } from "./damage-before-after.ts";
+import { odometerNearEnough } from "./odometer-range.ts";
 import { DAMAGE_SIDES } from "./inspection-form.ts";
 import type { CheckoutInspectionForm } from "./inspection-form.ts";
 import { withoutKnownDamage, type DamageReviewMark, type KnownDamage, type KnownDamageStatus } from "./known-damage.ts";
@@ -32,6 +33,8 @@ type OnFilePhoto = Pick<VehiclePhoto, "angle" | "flaggedDamage" | "damageNote"> 
 export interface OnFileCheck {
   id: string;
   completedAt: string;
+  /** When the current check has one too, a far reading is not "already on file". */
+  odometer?: number;
   driverName: string;
   photos: readonly OnFilePhoto[];
   inspectionForm?: CheckoutInspectionForm | null;
@@ -124,7 +127,9 @@ const time = (iso?: string) => {
 export function onFileDamage(
   history: readonly OnFileCheck[],
   known: readonly KnownDamage[],
-  asOf: string
+  asOf: string,
+  /** Odometer of the check being compared. Omit on a unit's full history list. */
+  currentOdometer?: number
 ): OnFileDamage[] {
   const now = time(asOf);
   const at = (iso?: string) => time(iso) <= now;
@@ -145,7 +150,12 @@ export function onFileDamage(
   }
   const repairs = known.filter((k) => k.repairedAt && at(k.repairedAt));
   const earlier = history
-    .filter((c) => Number.isFinite(time(c.completedAt)) && time(c.completedAt) < now)
+    .filter(
+      (c) =>
+        Number.isFinite(time(c.completedAt)) &&
+        time(c.completedAt) < now &&
+        odometerNearEnough(currentOdometer, c.odometer)
+    )
     .sort((a, b) => time(a.completedAt) - time(b.completedAt));
   const reported = new Map<string, OnFileDamage>();
   const aliases = new Map<string, string[]>();

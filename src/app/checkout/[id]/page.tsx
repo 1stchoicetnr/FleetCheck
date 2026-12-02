@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GuidedPhotoCapture, type KnownDamagePrompt } from "@/components/guided-photo-capture";
 import { onFileDamage, reportedDamagePrompts } from "@/lib/on-file-damage";
+import { assessMileage, odometerNearEnough, referencePhotoForUnit, roleMayCorrectOdometer } from "@/lib/odometer-range";
+import { driverUnitLabel, driverUnitWithPlate, unitConfirmPrompt } from "@/lib/driver-unit";
 import type { KnownDamageItem } from "@/lib/checkout-api";
 import { closeUpAngle, firstMissingCloseUp, precheckDamageSlots } from "@/lib/damage-closeup";
 import { photoAngleLabel } from "@/lib/photo-flags";
@@ -60,11 +62,10 @@ import {
   createEmptyInspectionForm,
   inferPowertrain,
   isPrecheckRed,
-  UNIT_NUMBER_LABEL,
   validateInspectionForm,
 } from "@/lib/inspection-form";
 import { formatCheckoutTime } from "@/lib/checkout-slack";
-import { formatDateOnly, formatUnitLabel } from "@/lib/utils";
+import { formatDateOnly } from "@/lib/utils";
 import { PHOTO_EXAMPLE_PATHS } from "@/lib/photo-examples";
 import { InspectionFormFields } from "@/components/inspection-form-fields";
 import { InspectionFormSummary } from "@/components/inspection-form-summary";
@@ -139,6 +140,8 @@ function CheckoutCapturePage() {
     driverName: string;
     photos: Partial<Record<PhotoAngle, string>>;
   } | null>(null);
+  const [fleetVehicles, setFleetVehicles] = useState<SharedVehicle[]>([]);
+  const [referencePhoto, setReferencePhoto] = useState("");
   const [odometerEdit, setOdometerEdit] = useState("");
   const [odometerFixTried, setOdometerFixTried] = useState(false);
   const odometerEditFor = useRef("");
@@ -167,28 +170,33 @@ function CheckoutCapturePage() {
   }, []);
 
   useEffect(() => {
-    const vehicleId = draft?.vehicleId;
-    if (!vehicleId || phase !== "photos") return;
+    if (!draft?.vehicleId || phase !== "photos") return;
+    const vehicleId = draft.vehicleId;
     let cancelled = false;
     // Damage on file for this unit (known, or reported on an earlier check and
     // not reviewed yet): those slots ask Same as before / New damage.
     // If it can't load (no signal), the walkaround works as before.
+    const parsedReading = parseOdometerInput(draft.odometer);
+    const reading = parsedReading.ok ? parsedReading.miles : undefined;
     void Promise.all([
       fetchKnownDamage(vehicleId).catch(() => [] as KnownDamageItem[]),
-      fetchPriorReports(vehicleId, undefined, 20).catch(() => [] as CheckoutReport[]),
+      fetchPriorReports(vehicleId, undefined, 20, reading).catch(() => [] as CheckoutReport[]),
     ]).then(([known, reports]) => {
       if (cancelled) return;
       const now = new Date().toISOString();
-      const onFile = onFileDamage(reports, known, now);
+      const onFile = onFileDamage(reports, known, now, reading);
       const prompts: KnownDamagePrompt[] = [
         ...known.filter((item) => !item.repairedAt),
         ...reportedDamagePrompts(onFile, formatCheckoutTime),
       ];
       setKnownDamage(prompts);
-      const prior = [...reports].sort(
-        (a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt)
-      )[0];
-      if (!prior) return;
+      const prior = [...reports]
+        .filter((report) => odometerNearEnough(reading, report.odometer))
+        .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt))[0];
+      if (!prior) {
+        setPriorPhotos(null);
+        return;
+      }
       const photos: Partial<Record<PhotoAngle, string>> = {};
       for (const photo of prior.photos) {
         if (photo.dataUrl) photos[photo.angle] = photo.dataUrl;
@@ -198,7 +206,26 @@ function CheckoutCapturePage() {
     return () => {
       cancelled = true;
     };
-  }, [draft?.vehicleId, phase]);
+  }, [draft?.vehicleId, draft?.odometer, phase]);
+
+  useEffect(() => {
+    if (!draft?.vehicleId || draft.confirmedVehicleId === draft.vehicleId) return;
+    const vehicleId = draft.vehicleId;
+    const parsed = parseOdometerInput(draft.odometer);
+    const reading = parsed.ok ? parsed.miles : undefined;
+    let cancelled = false;
+    void fetchPriorReports(vehicleId, undefined, 20, reading)
+      .then((reports) => {
+        if (cancelled) return;
+        setReferencePhoto(referencePhotoForUnit(reports, reading)?.dataUrl ?? "");
+      })
+      .catch(() => {
+        if (!cancelled) setReferencePhoto("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [draft?.vehicleId, draft?.odometer, draft?.confirmedVehicleId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -245,6 +272,7 @@ function CheckoutCapturePage() {
         if (cancelled) return;
         void saveCachedCompanies(companies);
         void saveCachedVehicles(d.companyId, vehicles);
+        setFleetVehicles(vehicles);
         applyUnit(vehicles.find((item) => item.id === d.vehicleId) ?? null, companies);
       } catch {
         if (cancelled) return;
@@ -254,6 +282,7 @@ function CheckoutCapturePage() {
         ]);
         if (cancelled) return;
         const companies = cachedCompanies?.length ? cachedCompanies : [companyFromDraft(d)];
+        setFleetVehicles((cachedVehicles as SharedVehicle[] | undefined) ?? []);
         const cached = cachedVehicles?.find((item) => item.id === d.vehicleId);
         const found = (cached as SharedVehicle | undefined) ?? vehicleFromDraft(d);
         applyUnit(found, companies);
@@ -433,6 +462,20 @@ function CheckoutCapturePage() {
       router.replace(`/checkout/${draft.id}?focus=odometer`);
       return;
     }
+    const mileage = assessMileage({
+      entered: parsedOdometer.miles,
+      lastMileage: vehicle.lastMileage,
+      vehicleId: vehicle.id,
+      fleetId: vehicle.fleetId,
+      units: fleetVehicles.length ? fleetVehicles : [vehicle],
+      allowFarReading: roleMayCorrectOdometer(user.role),
+    });
+    if (mileage.blocked && mileage.message) {
+      setSubmitError(mileage.message);
+      setSavedOnPhone(false);
+      router.replace(`/checkout/${draft.id}?focus=odometer`);
+      return;
+    }
     setSubmitting(true);
     setSubmitError("");
     setSavedOnPhone(false);
@@ -496,6 +539,7 @@ function CheckoutCapturePage() {
     photosReady,
     closeUpGap,
     router,
+    fleetVehicles,
   ]);
 
   if (loading || !draft || (!vehicle && !loadError)) {
@@ -523,11 +567,48 @@ function CheckoutCapturePage() {
   const odometerProblem =
     isOdometerFixableMessage(submitError) || !parseOdometerInput(openDraft.odometer).ok;
   const showOdometerFix = searchParams.get("focus") === "odometer" || !parseOdometerInput(openDraft.odometer).ok;
+  const fixParsed = parseOdometerInput(odometerEdit);
+  const fixMileage =
+    showOdometerFix && fixParsed.ok
+      ? assessMileage({
+          entered: fixParsed.miles,
+          lastMileage: vehicle.lastMileage,
+          vehicleId: vehicle.id,
+          fleetId: vehicle.fleetId,
+          units: fleetVehicles.length ? fleetVehicles : [vehicle],
+          allowFarReading: roleMayCorrectOdometer(user?.role),
+        })
+      : null;
+  const needsUnitConfirm =
+    openDraft.confirmedVehicleId !== vehicle.id &&
+    searchParams.get("focus") !== "odometer" &&
+    Object.keys(photos).length === 0 &&
+    !signatureDataUrl;
 
   async function saveFixedOdometer() {
     const parsed = parseOdometerInput(odometerEdit);
     if (!parsed.ok) {
       setOdometerFixTried(true);
+      return;
+    }
+    if (!vehicle) return;
+    const mileage = assessMileage({
+      entered: parsed.miles,
+      lastMileage: vehicle.lastMileage,
+      vehicleId: vehicle.id,
+      fleetId: vehicle.fleetId,
+      units: fleetVehicles.length ? fleetVehicles : [vehicle],
+      allowFarReading: roleMayCorrectOdometer(user?.role),
+    });
+    if (mileage.blocked && mileage.message) {
+      const next: CheckoutDraft = {
+        ...openDraft,
+        odometer: String(parsed.miles),
+        updatedAt: new Date().toISOString(),
+      };
+      setDraft(next);
+      await saveCheckoutDraft(next);
+      setSubmitError(mileage.message);
       return;
     }
     const next: CheckoutDraft = {
@@ -557,7 +638,7 @@ function CheckoutCapturePage() {
               {needsFix ? "Not sent" : "This check did not finish uploading"}
             </h2>
             <p className="text-sm">
-              {formatUnitLabel(vehicle.unitNumber, vehicle.plate)} — {draft.year} {draft.make}{" "}
+              {driverUnitWithPlate(vehicle.unitNumber, vehicle.plate)} — {draft.year} {draft.make}{" "}
               {draft.model}
             </p>
             <p className="text-sm leading-relaxed">
@@ -608,7 +689,7 @@ function CheckoutCapturePage() {
           </div>
           <h2 className="text-2xl font-bold text-gray-900">Submitted</h2>
           <p className="text-gray-600">
-            {formatUnitLabel(completed.unitNumber, completed.plate)} — {completed.year}{" "}
+            {driverUnitWithPlate(completed.unitNumber, completed.plate)} — {completed.year}{" "}
             {completed.make} {completed.model}
           </p>
           <p className="text-sm text-gray-500">
@@ -649,6 +730,62 @@ function CheckoutCapturePage() {
     );
   }
 
+  if (needsUnitConfirm) {
+    const prompt = unitConfirmPrompt({
+      year: draft.year || vehicle.year,
+      make: draft.make || vehicle.make,
+      model: draft.model || vehicle.model,
+      unitNumber: vehicle.unitNumber,
+      plate: vehicle.plate,
+    });
+    return (
+      <div className="min-h-screen bg-gray-50">
+        <AppHeader title="Confirm the unit" backHref={`/checkout?draft=${encodeURIComponent(openDraft.id)}`} />
+        <div className="max-w-lg mx-auto px-4 py-6 space-y-4">
+          <div className="rounded-2xl border-2 border-gray-300 bg-white p-4 space-y-4">
+            <p className="text-lg font-semibold text-gray-900">{prompt}</p>
+            {referencePhoto ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={referencePhoto}
+                alt={`Reference photo of ${driverUnitLabel(vehicle.unitNumber)}`}
+                className="w-full max-h-72 rounded-xl border border-gray-200 object-cover"
+                onError={(event) => {
+                  event.currentTarget.style.display = "none";
+                }}
+              />
+            ) : null}
+            <Button
+              size="xl"
+              className="w-full"
+              type="button"
+              onClick={() => {
+                const next: CheckoutDraft = {
+                  ...openDraft,
+                  confirmedVehicleId: vehicle.id,
+                  updatedAt: new Date().toISOString(),
+                };
+                setDraft(next);
+                void saveCheckoutDraft(next);
+              }}
+            >
+              Yes
+            </Button>
+            <Button
+              size="lg"
+              variant="secondary"
+              className="w-full"
+              type="button"
+              onClick={() => router.push(`/checkout?draft=${encodeURIComponent(openDraft.id)}`)}
+            >
+              Pick a different unit
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className={`min-h-screen bg-gray-50 flex flex-col ${
@@ -656,14 +793,15 @@ function CheckoutCapturePage() {
       }`}
     >
       <AppHeader
-        title={`${draft.type === "check_out" ? "Check out" : "Check in"} · ${formatUnitLabel(vehicle.unitNumber, vehicle.plate)}`}
+        title={`${draft.type === "check_out" ? "Check out" : "Check in"} · ${driverUnitWithPlate(vehicle.unitNumber, vehicle.plate)}`}
         backHref="/checkout"
       />
       {!user && <CheckoutAccountBanner />}
       <div className="checkout-photos-content max-w-lg mx-auto px-4 py-4 flex-1 w-full space-y-4">
         <div className="checkout-unit-card bg-white rounded-2xl border border-gray-200 p-4 text-sm space-y-1">
           <p className="font-semibold text-gray-900">
-            {company?.name ?? "Company"} · {formatUnitLabel(vehicle.unitNumber)}
+            {company?.name ?? "Company"} · {driverUnitLabel(vehicle.unitNumber)}
+            {vehicle.plate ? ` · plate ${vehicle.plate}` : ""}
           </p>
           <p className="text-gray-600">
             {draft.year} {draft.make} {draft.model} ·{" "}
@@ -675,7 +813,7 @@ function CheckoutCapturePage() {
             {draft.dispatcherName.trim() ? ` · Dispatcher ${draft.dispatcherName}` : ""}
           </p>
           <p className="text-gray-500">
-            {UNIT_NUMBER_LABEL} {vehicle.unitNumber}
+            {driverUnitLabel(vehicle.unitNumber)}
             {usesClover && cloverSerialOf(inspectionForm)
               ? ` · ${CLOVER_SERIAL_LABEL} ${cloverSerialOf(inspectionForm)}`
               : ""}
@@ -702,12 +840,39 @@ function CheckoutCapturePage() {
               onChange={(e) => setOdometerEdit(e.target.value)}
               error={odometerStartError(odometerEdit, odometerFixTried)}
             />
+            {fixMileage?.blocked && fixMileage.message && (
+              <div role="alert" className="rounded-xl border-2 border-red-600 bg-red-50 px-3 py-3 text-sm text-red-900 space-y-3">
+                <p className="font-semibold">{fixMileage.message}</p>
+                <div className="flex flex-col gap-2">
+                  {fixMileage.suggestion && (
+                    <button
+                      type="button"
+                      className="min-h-[48px] rounded-xl bg-red-700 px-4 font-semibold text-white"
+                      onClick={() =>
+                        router.push(
+                          `/checkout?draft=${encodeURIComponent(openDraft.id)}&unit=${encodeURIComponent(fixMileage.suggestion!.id)}`
+                        )
+                      }
+                    >
+                      Switch to {fixMileage.suggestion.label}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="min-h-[48px] rounded-xl border-2 border-red-700 bg-white px-4 font-semibold text-red-900"
+                    onClick={() => document.getElementById("odometer-fix-input")?.focus()}
+                  >
+                    Fix the reading
+                  </button>
+                </div>
+              </div>
+            )}
             <Button
               size="lg"
               className="w-full"
               type="button"
               onClick={() => void saveFixedOdometer()}
-              disabled={submitting}
+              disabled={submitting || Boolean(fixMileage?.blocked)}
             >
               {submitting ? "Sending…" : signatureDataUrl ? "Save and send" : "Save odometer"}
             </Button>
@@ -774,7 +939,7 @@ function CheckoutCapturePage() {
                   Edit
                 </button>
               </div>
-              <p>{company?.name ?? "Company"} · {formatUnitLabel(vehicle.unitNumber, vehicle.plate)}</p>
+              <p>{company?.name ?? "Company"} · {driverUnitWithPlate(vehicle.unitNumber, vehicle.plate)}</p>
               <p>{draft.year} {draft.make} {draft.model} · {odometerLabel(draft.odometer)}</p>
               <p>
                 {draft.type === "check_in" ? "Check in" : "Check out"} · {draft.driverName || user?.name || "Driver"}

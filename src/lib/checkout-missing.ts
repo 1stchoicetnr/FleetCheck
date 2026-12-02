@@ -1,4 +1,5 @@
 import { isOdometerFixableMessage, outboxOdometerNeedsFix, parseOdometerInput, ODOMETER_FIX_COPY } from "./odometer-input";
+import { isMileageBlockMessage } from "./odometer-range";
 
 /** Fields the create route refuses to store a checkout without. */
 export interface CheckoutCreateFields {
@@ -102,6 +103,7 @@ export function notSentValidationMessage(message: string | undefined): string | 
   if (/signature/i.test(text)) {
     return "Not sent. Here's what's missing: the signature. Open the check and sign it.";
   }
+  if (isMileageBlockMessage(text)) return text;
   if (isOdometerFixableMessage(text)) return ODOMETER_FIX_COPY;
   return null;
 }

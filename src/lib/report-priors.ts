@@ -1,7 +1,11 @@
+import { odometerNearEnough } from "./odometer-range.ts";
+
 /** A report that can be ordered against others for the same unit. */
 export interface PriorCandidate {
   id: string;
   completedAt: string;
+  /** When both reports have one, a far reading is not a prior for comparison. */
+  odometer?: number;
 }
 
 /**
@@ -18,6 +22,7 @@ export function earlierReports<T extends PriorCandidate>(
   return reports
     .filter((report) => {
       if (report.id === current.id) return false;
+      if (!odometerNearEnough(current.odometer, report.odometer)) return false;
       const time = Date.parse(report.completedAt);
       return Number.isFinite(time) && time < currentTime;
     })

@@ -58,10 +58,11 @@ import {
   saveLastVehicleId,
 } from "@/lib/checkout-prefs";
 import { odometerStartError, parseOdometerInput } from "@/lib/odometer-input";
-import { odometerWarning } from "@/lib/odometer-prefill";
+import { assessMileage, roleMayCorrectOdometer } from "@/lib/odometer-range";
+import { driverUnitWithPlate } from "@/lib/driver-unit";
 import { isGenericDriverName } from "@/lib/driver-name";
 import { unitsForCompany } from "@/lib/unit-counts";
-import { formatDateOnly, formatUnitLabel, normalizePlate } from "@/lib/utils";
+import { formatDateOnly, normalizePlate } from "@/lib/utils";
 import { ClipboardCheck } from "lucide-react";
 import { useCheckoutFeedbackMeta } from "@/components/checkout-feedback";
 
@@ -94,6 +95,7 @@ function CheckoutStartPage() {
   const draftOdometer = useRef<string | null>(null);
   const draftVehicleId = useRef("");
   const odometerVehicleId = useRef("");
+  const keepOdometer = useRef(false);
   const [editingDraftId, setEditingDraftId] = useState("");
   const [unitsLoading, setUnitsLoading] = useState(false);
 
@@ -170,9 +172,12 @@ function CheckoutStartPage() {
     if (!draftId) return;
     void getCheckoutDraft(draftId).then((draft) => {
       if (!draft || draftIsPreviousPacificDay(draft)) return;
+      const requestedUnit = searchParams.get("unit");
+      const nextVehicleId =
+        requestedUnit && requestedUnit !== draft.vehicleId ? requestedUnit : draft.vehicleId;
       setEditingDraftId(draft.id);
       setCompanyId(draft.companyId);
-      setVehicleId(draft.vehicleId);
+      setVehicleId(nextVehicleId);
       setType(draft.type);
       setYear(draft.year);
       setMake(draft.make);
@@ -181,7 +186,13 @@ function CheckoutStartPage() {
       setFuelGauge(draft.inspectionForm?.fuelGauge || "");
       setCloverSerial(draft.inspectionForm?.cloverSerial ?? "");
       draftVehicleId.current = draft.vehicleId;
-      draftOdometer.current = draft.odometer;
+      if (nextVehicleId !== draft.vehicleId) {
+        keepOdometer.current = true;
+        odometerVehicleId.current = nextVehicleId;
+        draftOdometer.current = null;
+      } else {
+        draftOdometer.current = draft.odometer;
+      }
       setOdometer(draft.odometer);
     });
   }, [searchParams]);
@@ -316,6 +327,12 @@ function CheckoutStartPage() {
     setMake(selected.make);
     setModel(selected.model);
     setPowertrainOverride(selected.powertrain || "");
+    if (keepOdometer.current) {
+      keepOdometer.current = false;
+      odometerVehicleId.current = selected.id;
+      draftOdometer.current = null;
+      return;
+    }
     if (draftOdometer.current != null && selected.id === draftVehicleId.current) {
       setOdometer(draftOdometer.current);
       draftOdometer.current = null;
@@ -352,6 +369,10 @@ function CheckoutStartPage() {
       setError("Fill the highlighted fields.");
       return;
     }
+    if (mileageBlocked && mileageVerdict?.message) {
+      setError(mileageVerdict.message);
+      return;
+    }
 
     setStarting(true);
     setError("");
@@ -386,6 +407,20 @@ function CheckoutStartPage() {
         setError("Pick a unit or add this plate first.");
         setStarting(false);
         return;
+      }
+      if (!roleMayCorrectOdometer(user.role)) {
+        const verdict = assessMileage({
+          entered: parsedOdometer.miles,
+          lastMileage: vehicle.lastMileage,
+          vehicleId: vehicle.id,
+          fleetId: vehicle.fleetId,
+          units: vehicles,
+        });
+        if (verdict.blocked && verdict.message) {
+          setError(verdict.message);
+          setStarting(false);
+          return;
+        }
       }
       if (vehicle.powertrain !== inferredPowertrain) {
         vehicle = await upsertSharedVehicle({
@@ -472,6 +507,7 @@ function CheckoutStartPage() {
         signedAt: carried.signedAt,
         unitNumber: vehicle.unitNumber,
         plate: vehicle.plate,
+        confirmedVehicleId: sameUnit ? existing?.confirmedVehicleId : undefined,
         companyName: company?.name,
         checklistId: company?.checklistId,
         updatedAt: new Date().toISOString(),
@@ -491,9 +527,19 @@ function CheckoutStartPage() {
   };
 
   const enteredOdometer = parseOdometerInput(odometer);
-  const lowOdometerWarning = enteredOdometer.ok
-    ? odometerWarning(enteredOdometer.miles, selected?.lastMileage)
-    : null;
+  const mileageVerdict =
+    enteredOdometer.ok && !addingUnit && selected
+      ? assessMileage({
+          entered: enteredOdometer.miles,
+          lastMileage: selected.lastMileage,
+          vehicleId: selected.id,
+          fleetId: selected.fleetId,
+          units: vehicles,
+          allowFarReading: roleMayCorrectOdometer(user?.role),
+        })
+      : null;
+  const mileageBlocked = Boolean(mileageVerdict?.blocked);
+  const lowOdometerWarning = mileageBlocked ? null : mileageVerdict?.warning ?? null;
 
   if (loading) {
     return (
@@ -602,7 +648,7 @@ function CheckoutStartPage() {
                       )}
                       {listedVehicles.map((v) => (
                         <option key={v.id} value={v.id}>
-                          {formatUnitLabel(v.unitNumber, v.plate)} — {v.year}{" "}
+                          {driverUnitWithPlate(v.unitNumber, v.plate)} — {v.year}{" "}
                           {v.make} {v.model}
                           {v.outOfService ? " — OUT OF SERVICE" : ""}
                         </option>
@@ -737,6 +783,37 @@ function CheckoutStartPage() {
                 error={odometerStartError(odometer, showErrors)}
                 hint="Type the mileage on the dash as a whole number. It is not copied from the last check."
               />
+              {mileageBlocked && mileageVerdict?.message && (
+                <div
+                  role="alert"
+                  className="rounded-xl border-2 border-red-600 bg-red-50 px-3 py-3 text-sm text-red-900 space-y-3"
+                >
+                  <p className="font-semibold">{mileageVerdict.message}</p>
+                  <div className="flex flex-col gap-2">
+                    {mileageVerdict.suggestion && (
+                      <button
+                        type="button"
+                        className="min-h-[48px] rounded-xl bg-red-700 px-4 font-semibold text-white"
+                        onClick={() => {
+                          keepOdometer.current = true;
+                          setVehicleId(mileageVerdict.suggestion!.id);
+                          setUnitQuery("");
+                          setError("");
+                        }}
+                      >
+                        Switch to {mileageVerdict.suggestion.label}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="min-h-[48px] rounded-xl border-2 border-red-700 bg-white px-4 font-semibold text-red-900"
+                      onClick={() => document.getElementById("odometer-start")?.focus()}
+                    >
+                      Fix the reading
+                    </button>
+                  </div>
+                </div>
+              )}
               {lowOdometerWarning && (
                 <p className="text-sm font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
                   {lowOdometerWarning}
@@ -895,7 +972,7 @@ function CheckoutStartPage() {
                 type="submit"
                 size="xl"
                 className="w-full"
-                disabled={starting || (!addingUnit && !vehicleId) || blockedOutOfService}
+                disabled={starting || mileageBlocked || (!addingUnit && !vehicleId) || blockedOutOfService}
               >
                 {starting ? "Starting…" : "Continue to Precheck"}
               </Button>

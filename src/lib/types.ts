@@ -187,6 +187,8 @@ export interface CheckoutDraft {
   signedAt?: string;
   /** Copied onto the draft so the check can continue with no signal. */
   unitNumber?: string;
+  /** Vehicle id the driver confirmed is the car in front of them. */
+  confirmedVehicleId?: string;
   plate?: string;
   companyName?: string;
   checklistId?: ChecklistId;

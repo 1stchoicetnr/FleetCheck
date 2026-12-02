@@ -22,10 +22,10 @@ import {
   TreadLevel,
   TreadTireId,
   toggleDamageMark,
-  UNIT_NUMBER_LABEL,
   validateInspectionForm,
 } from "@/lib/inspection-form";
 import { FUEL_LEVEL_LABELS } from "@/lib/types";
+import { driverUnitLabel } from "@/lib/driver-unit";
 import { cn } from "@/lib/utils";
 import { choiceErrorClass, choiceIssueClass, choiceOkClass } from "@/lib/button-styles";
 import { damageActor } from "@/lib/photo-flags";
@@ -133,11 +133,9 @@ export function InspectionFormFields({
       <div className="space-y-3">
         {unitNumber ? (
           <div>
-            <p className="block text-base font-semibold text-gray-900 mb-1">
-              {UNIT_NUMBER_LABEL}
-            </p>
+            <p className="block text-base font-semibold text-gray-900 mb-1">Unit</p>
             <p className="rounded-xl border-2 border-gray-200 bg-gray-50 px-4 py-3 text-lg font-semibold text-gray-900">
-              {unitNumber}
+              {driverUnitLabel(unitNumber)}
             </p>
             <p className="mt-1.5 text-sm text-gray-500">
               {showClover

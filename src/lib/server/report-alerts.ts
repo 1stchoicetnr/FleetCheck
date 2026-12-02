@@ -219,7 +219,12 @@ export async function recordCheckoutAlerts(
     const known = await listKnownDamage(orgId, report.vehicleId).catch(() => []);
     const split = splitNewDamage(
       report,
-      onFileDamage(history.filter((item) => item.id !== report.id), known, report.completedAt || new Date().toISOString())
+      onFileDamage(
+        history.filter((item) => item.id !== report.id),
+        known,
+        report.completedAt || new Date().toISOString(),
+        report.odometer
+      )
     );
     if (split.repeats.length) {
       console.info(

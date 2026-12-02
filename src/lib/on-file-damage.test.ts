@@ -62,6 +62,23 @@ const n9 = [
   check("c2115", "2026-11-24T05:15:00Z", "Mike Snyder", { front: "Bumper damage", rear: "Bumper damage" }),
 ];
 
+test("a misfiled check more than 3,000 miles off is not already-on-file damage", () => {
+  const misfile = {
+    ...check("misfile", "2026-12-01T13:51:00Z", "Sam", { front: "Bumper damage" }),
+    odometer: 237_658,
+  };
+  const real = {
+    ...check("real", "2026-11-20T16:00:00Z", "Mike", { front: "Bumper damage" }),
+    odometer: 156_400,
+  };
+  const far = onFileDamage([misfile], [], "2026-12-02T16:00:00Z", 156_900);
+  assert.equal(far.length, 0);
+  const close = onFileDamage([misfile, real], [], "2026-12-02T16:00:00Z", 156_900);
+  assert.equal(close.length, 1);
+  assert.equal(close[0]?.sourceReportId, "real");
+  assert.equal(onFileDamage([misfile], [], "2026-12-02T16:00:00Z").length, 1);
+});
+
 test("#9: only the first bumper report is new; later sightings stay on the check without a post", () => {
   const first = splitNewDamage(n9[0], onFileDamage([], [], n9[0].completedAt));
   assert.equal(first.repeats.length, 0);

@@ -24,6 +24,17 @@ test("an earlier report is the prior of a later one", () => {
   );
 });
 
+test("a same-unit check more than 3,000 miles off is not a prior", () => {
+  const current = { id: "today", completedAt: "2026-12-02T16:00:00.000Z", odometer: 156_900 };
+  const misfile = { id: "misfile", completedAt: "2026-12-01T13:51:00.000Z", odometer: 237_658 };
+  const real = { id: "real", completedAt: "2026-11-20T16:00:00.000Z", odometer: 156_400 };
+  const priors = earlierReports([misfile, real], current, 2);
+  assert.deepEqual(
+    priors.map((report) => report.id),
+    ["real"]
+  );
+});
+
 test("priors are newest-first and exclude the current report", () => {
   const oldest = { id: "old", completedAt: "2026-10-18T12:00:00.000Z" };
   const priors = earlierReports([later, oldest, earlier], later, 2);

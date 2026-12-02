@@ -151,6 +151,37 @@ test("a fixable odometer 400 does not retry and the Fix button opens the mileage
   assert.doesNotMatch(stuck[0]?.problem ?? "", /keep trying/);
 });
 
+test("a mileage mismatch 400 does not retry and Fix opens the odometer", async () => {
+  const message = "That mileage looks like Unit #5. Switch to Unit #5, or fix the reading.";
+  let creates = 0;
+  const transport = {
+    async create() {
+      creates += 1;
+      throw Object.assign(new Error(message), { status: 400 });
+    },
+    async upload() {
+      throw new Error("should not upload");
+    },
+  };
+  const save = async () => undefined;
+  const first = await deliverOutboxItem(queued(237_658), transport, save, 1_000);
+  assert.equal(creates, 1);
+  assert.equal(first.done, false);
+  assert.equal(first.item.permanent, true);
+  assert.equal(first.item.lastStatus, 400);
+  assert.equal(first.item.lastError, message);
+  assert.equal(isOdometerFixableMessage(message), true);
+
+  const again = await deliverOutboxItem(first.item, transport, save, 1_000 + 15_000);
+  assert.equal(creates, 1);
+  assert.equal(again.item, first.item);
+
+  const lines = outboxLines([first.item], { signedIn: true, role: "driver" });
+  assert.equal(lines[0]?.fixHref, "/checkout/draft-unit-02?focus=odometer");
+  assert.equal(lines[0]?.problem, message);
+  assert.doesNotMatch(lines[0]?.problem ?? "", /keep trying/);
+});
+
 test("a database integer syntax error on create is a fixable 400, not a bare 500", () => {
   const dbError = Object.assign(new Error('invalid input syntax for type integer: "0.36513"'), {
     code: "22P02",

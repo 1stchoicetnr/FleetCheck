@@ -17,6 +17,7 @@ import {
   slackAlreadyHasCheckout,
 } from "@/lib/checkout-completion";
 import { odometerForStorage } from "@/lib/odometer-input";
+import { assessMileage, odometerNearEnough, readingIsImpossible } from "@/lib/odometer-range";
 import { displayPlate, generateId } from "@/lib/utils";
 import {
   CheckoutReport,
@@ -758,7 +759,9 @@ export async function getPriorReports(
   orgId: string,
   vehicleId: string,
   currentId?: string,
-  limit = 2
+  limit = 2,
+  /** Reading on a check that is not stored yet. Ignored when `currentId` is set. */
+  reading?: number
 ): Promise<CheckoutReport[]> {
   const mode = assertConfigured();
   const reports =
@@ -767,7 +770,13 @@ export async function getPriorReports(
       : (await localListReports()).filter(
           (report) => report.vehicleId === vehicleId && !report.archivedAt
         );
-  if (!currentId) return reports.slice(0, limit);
+  if (!currentId) {
+    if (reading == null || !Number.isFinite(reading)) return reports.slice(0, limit);
+    return [...reports]
+      .filter((report) => odometerNearEnough(reading, report.odometer))
+      .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt))
+      .slice(0, limit);
+  }
   const current =
     reports.find((report) => report.id === currentId) ?? (await getReport(orgId, currentId));
   if (!current) return reports.slice(0, limit);
@@ -791,7 +800,8 @@ async function reportForIdempotencyKey(
 
 export async function createReport(
   orgId: string,
-  input: CheckoutReportInput
+  input: CheckoutReportInput,
+  options?: { allowFarOdometer?: boolean }
 ): Promise<CheckoutReport> {
   const mode = assertConfigured();
   if (input.idempotencyKey) {
@@ -856,6 +866,23 @@ export async function createReport(
       model: input.model,
       year: input.year,
     });
+  }
+  if (
+    !options?.allowFarOdometer &&
+    vehicle.lastMileage != null &&
+    readingIsImpossible(input.odometer, vehicle.lastMileage)
+  ) {
+    const mates = await listVehicles(orgId, input.companyId);
+    const verdict = assessMileage({
+      entered: input.odometer,
+      lastMileage: vehicle.lastMileage,
+      vehicleId: vehicle.id,
+      fleetId: vehicle.fleetId,
+      units: mates,
+    });
+    if (verdict.blocked && verdict.message) {
+      throw new SharedBackendError(verdict.message, 400);
+    }
   }
   const plate = displayPlate(input.plate || vehicle.plate || input.unitNumber);
   const stamped = withAppResult({

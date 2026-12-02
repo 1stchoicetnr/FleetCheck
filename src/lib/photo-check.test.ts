@@ -139,6 +139,42 @@ const history = [
   check("kd", "2026-11-10T14:50:00Z", "Amber", [{ angle: "driver_doors", dataUrl: "blob:dd-known" }]),
 ];
 
+test("a misfiled check with a far odometer is not the last clean photo or the known baseline", () => {
+  const current = {
+    id: "today",
+    vehicleId: "v9",
+    odometer: 156_900,
+    completedAt: "2026-12-02T16:00:00Z",
+    driverName: "Alex",
+    photos: [{ angle: "front", dataUrl: "blob:front-today" }],
+    inspectionForm: {},
+  };
+  const misfile = {
+    id: "misfile",
+    vehicleId: "v9",
+    odometer: 237_658,
+    completedAt: "2026-12-01T13:51:00Z",
+    driverName: "Sam",
+    photos: [{ angle: "front", dataUrl: "blob:wrong-car" }],
+    inspectionForm: {},
+  };
+  const real = {
+    id: "real",
+    vehicleId: "v9",
+    odometer: 156_400,
+    completedAt: "2026-11-20T16:00:00Z",
+    driverName: "Mike",
+    photos: [{ angle: "front", dataUrl: "blob:real-front" }],
+    inspectionForm: {},
+  };
+  assert.equal(lastCleanPhoto(current as never, [misfile, real] as never, "front")?.reportId, "real");
+  const knownOnMisfile = photoCheckPlan(current as never, [misfile, real] as never, [
+    { angle: "front", sourceReportId: "misfile" },
+  ]);
+  assert.equal(knownOnMisfile[0]?.baseline.reportId, "real");
+  assert.equal(knownOnMisfile[0]?.baseline.kind, "clean");
+});
+
 test("compares against the last clean photo, or the known-damage photo; skips reported and non-body slots", () => {
   assert.equal(lastCleanPhoto(now, history, "front")?.reportId, "old", "Chris noted front damage, so Mike's is the last clean");
   const plan = photoCheckPlan(now, history, [{ angle: "driver_doors", sourceReportId: "kd" }]);

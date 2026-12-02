@@ -1,6 +1,7 @@
 import type { CheckoutOutboxItem } from "./checkout-idempotency";
 import { checkoutFixHref, notSentValidationMessage } from "./checkout-missing";
 import { previousDayOutboxMessage } from "./checkout-draft-day";
+import { driverUnitLabel } from "./driver-unit";
 import { ODOMETER_FIX_COPY, outboxOdometerNeedsFix } from "./odometer-input";
 import { isPhotoWindowClosedError } from "./photo-window";
 
@@ -96,7 +97,7 @@ export function outboxLines(
       const previousDayNote = previousDayOutboxMessage(item, now) ?? undefined;
       return {
         id: item.id,
-        unit: item.unitNumber ? `Unit ${item.unitNumber.startsWith("#") ? item.unitNumber : `#${item.unitNumber}`}` : "Unknown unit",
+        unit: driverUnitLabel(item.unitNumber),
         driver: item.driverName || "Unknown driver",
         when: formatOutboxWhen(photoTime(item)),
         problem: previousDayNote && problem.kind === "waiting" ? previousDayNote : problem.text,

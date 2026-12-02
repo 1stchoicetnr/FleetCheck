@@ -1,4 +1,5 @@
 import { damageItemKeys, damageKeyArea, type DamageKeySource } from "./damage-keys.ts";
+import { odometerNearEnough } from "./odometer-range.ts";
 import { photoAngleLabel } from "./photo-flags.ts";
 import { clientPhotoSrc } from "./photo-url.ts";
 import type { PhotoAngle, VehiclePhoto } from "./types.ts";
@@ -16,6 +17,8 @@ export interface CompareReport extends DamageKeySource {
   /** When set, an earlier check of a different unit is not the "before" photo. */
   vehicleId?: string;
   completedAt: string;
+  /** When both checks have one, a far reading is not the "before" photo. */
+  odometer?: number;
   driverName: string;
   photos: ReadonlyArray<Pick<VehiclePhoto, "angle" | "flaggedDamage" | "damageNote" | "dataUrl"> & { damageSpot?: { x: number; y: number } }>;
 }
@@ -83,6 +86,7 @@ export function beforeAfterPairs(
     .filter((item) => {
       if (item.id === report.id) return false;
       if (report.vehicleId && item.vehicleId !== report.vehicleId) return false;
+      if (!odometerNearEnough(report.odometer, item.odometer)) return false;
       const time = Date.parse(item.completedAt);
       return Number.isFinite(time) && Number.isFinite(now) && time < now;
     })

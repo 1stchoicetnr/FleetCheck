@@ -1032,7 +1032,10 @@ function OnFileOnThisCheck({
   history: CheckoutReport[];
   known: KnownDamageItem[];
 }) {
-  const { repeats } = splitNewDamage(report, onFileDamage(history, known, report.completedAt));
+  const { repeats } = splitNewDamage(
+    report,
+    onFileDamage(history, known, report.completedAt, report.odometer)
+  );
   if (!repeats.length) return null;
   return (
     <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900 space-y-1">

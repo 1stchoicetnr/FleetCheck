@@ -73,8 +73,8 @@ async function checkNow(orgId: string, reportId: string): Promise<void> {
       const angles = suppressPhotoFindings({
         vehicleId: report.vehicleId,
         findings,
-        onFile: onFileDamage(earlier, known, asOf),
-        decisions: priorPhotoCheckDecisions(earlier, report.id, asOf),
+        onFile: onFileDamage(earlier, known, asOf, report.odometer),
+        decisions: priorPhotoCheckDecisions(earlier, report.id, asOf, report.odometer),
       });
       if (angles.length) {
         console.info(`[photo-check] already on file report=${reportId} angles=${angles.join(",")}`);
