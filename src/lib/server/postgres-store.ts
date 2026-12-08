@@ -37,6 +37,7 @@ import { applyOrgStamp } from "./org-stamp";
 import { HISTORICAL_SENT_BEFORE } from "@/lib/delivery-status";
 import { rolloutSlateLogLines } from "@/lib/rollout-slate";
 import { orgFromSession } from "./org-scope";
+import { parseUnitMoves } from "@/lib/move-check";
 import { carryOverMemberships } from "./auth-accounts";
 import type { UserRole } from "@/lib/types";
 
@@ -89,9 +90,11 @@ type ReportRow = {
   idempotency_key?: string | null;
   sent_at?: string | null;
   driver_user_id?: string | null;
+  unit_moves?: unknown;
 };
 
 function rowToReport(row: ReportRow): CheckoutReport {
+  const unitMoves = parseUnitMoves(row.unit_moves);
   return {
     id: row.id,
     companyId: row.company_id,
@@ -131,6 +134,7 @@ function rowToReport(row: ReportRow): CheckoutReport {
     archivedAt: row.archived_at
       ? new Date(row.archived_at).toISOString()
       : undefined,
+    unitMoves: unitMoves.length ? unitMoves : undefined,
   };
 }
 
@@ -142,7 +146,7 @@ let migrating: Promise<void> | null = null;
  * or one-time fix). While the database already has this version, a new server
  * instance skips the ~100 one-by-one setup queries and makes one quick check.
  */
-export const SCHEMA_VERSION = "2026-11-27.1";
+export const SCHEMA_VERSION = "2026-12-08.1";
 
 async function schemaIsCurrent(): Promise<boolean> {
   try {
@@ -384,6 +388,7 @@ async function runMigrateAndSeed(): Promise<void> {
   await sql`ALTER TABLE checkout_reports ADD COLUMN IF NOT EXISTS idempotency_key TEXT`;
   await sql`ALTER TABLE checkout_reports ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ`;
   await sql`ALTER TABLE checkout_reports ADD COLUMN IF NOT EXISTS driver_user_id TEXT`;
+  await sql`ALTER TABLE checkout_reports ADD COLUMN IF NOT EXISTS unit_moves JSONB`;
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS checkout_reports_org_idempotency_idx
     ON checkout_reports (org_id, idempotency_key)
@@ -998,6 +1003,29 @@ export async function pgDeleteReport(orgId: string, id: string): Promise<boolean
   const existing = await pgGetReport(orgId, id);
   if (!existing) return false;
   return orgData.deleteReport(orgDb(), orgId, id);
+}
+
+export async function pgMoveCheckoutReport(
+  orgId: string,
+  input: {
+    reportId: string;
+    targetVehicleId: string;
+    moveEntryJson: string;
+    alertLabel: string;
+    digestLabel: string;
+  }
+): Promise<boolean> {
+  await pgMigrateAndSeed();
+  const result = await orgData.moveCheckoutReport(orgDb(), orgId, input);
+  return result.moved;
+}
+
+export async function pgCheckoutSlackThread(
+  orgId: string,
+  reportId: string
+): Promise<{ ts: string; channel?: string } | null> {
+  await pgMigrateAndSeed();
+  return orgData.checkoutSlackThread(orgDb(), orgId, reportId);
 }
 
 type AlertRow = {

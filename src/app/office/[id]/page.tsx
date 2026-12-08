@@ -1,6 +1,8 @@
 "use client";
 
 import { overrideMarker, qualityOverrideCount } from "@/lib/photo-override";
+import { MoveCheckPanel } from "@/components/move-check-panel";
+import { driverUnitLabel } from "@/lib/driver-unit";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { AppHeader } from "@/components/app-header";
@@ -110,6 +112,8 @@ export default function OfficeReportDetailPage() {
   const [officeReady, setOfficeReady] = useState(false);
   const [companySettings, setCompanySettings] = useState<PublicCompanySettings | null>(null);
   const [recordAction, setRecordAction] = useState<null | "archive" | "delete">(null);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveNote, setMoveNote] = useState("");
   const [recordBusy, setRecordBusy] = useState(false);
   const markOfficeUnlocked = useCallback(() => setOfficeReady(true), []);
 
@@ -399,6 +403,20 @@ export default function OfficeReportDetailPage() {
                         . It stays out of before/after until you review it.
                       </p>
                     )}
+                  {report.unitMoves && report.unitMoves.length > 0 && (
+                    <ul className="mt-2 space-y-1">
+                      {report.unitMoves.map((move, index) => (
+                        <li
+                          key={`${move.at}-${move.toVehicleId}-${index}`}
+                          className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800"
+                        >
+                          Moved from {driverUnitLabel(move.fromUnitNumber)} to{" "}
+                          {driverUnitLabel(move.toUnitNumber)} by {move.by} · {formatCheckoutTime(move.at)}
+                          {move.note ? ` — ${move.note}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   <p className="text-sm text-gray-500">
                     {company?.name ?? "Company"} ·{" "}
                     {report.type === "check_out" ? "Check out" : "Check in"}
@@ -572,7 +590,16 @@ export default function OfficeReportDetailPage() {
                 </p>
               )}
               {user && canManageOfficeRecords(user.role) && (
-                <div className="flex gap-2 pt-1">
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="flex-1"
+                    onClick={() => setMoveOpen(true)}
+                  >
+                    Move to the right unit
+                  </Button>
                   {(!report.archivedAt || isOwnerAccount(user)) && (
                   <Button
                     type="button"
@@ -594,6 +621,11 @@ export default function OfficeReportDetailPage() {
                     Delete report
                   </Button>
                 </div>
+              )}
+              {moveNote && (
+                <p className="text-sm font-semibold text-ink" role="status">
+                  {moveNote}
+                </p>
               )}
               {isCheckoutFlagged(report) && (
                 <p className="text-sm font-semibold text-red-700">
@@ -965,6 +997,27 @@ export default function OfficeReportDetailPage() {
         </div>
         )}
       </OfficePinGate>
+      {report && (
+        <MoveCheckPanel
+          open={moveOpen}
+          reportId={report.id}
+          fromUnitNumber={report.unitNumber}
+          onClose={() => setMoveOpen(false)}
+          onMoved={(saved, slack) => {
+            setReport(saved);
+            setMoveOpen(false);
+            if (slack === "sent") setMoveNote("Replied in the Slack thread.");
+            else if (slack === "no_thread") setMoveNote("The check moved. There was no Slack thread to reply in.");
+            else if (slack === "failed") setMoveNote("The check moved. Slack did not take the reply.");
+            else setMoveNote("");
+            void fetchVehicles(saved.companyId, { includeArchived: true })
+              .then((vehicles) => {
+                setVehicle(vehicles.find((item) => item.id === saved.vehicleId) ?? null);
+              })
+              .catch(() => setVehicle(null));
+          }}
+        />
+      )}
       <ConfirmDialog
         open={recordAction !== null}
         title={

@@ -76,7 +76,7 @@ export async function joinSlackChannel(
 
 export async function postSlackApiMessage(
   fetchImpl: SlackHttp,
-  input: { token: string; channel: string; text: string }
+  input: { token: string; channel: string; text: string; threadTs?: string }
 ): Promise<{ ts: string; channel: string }> {
   await joinSlackChannel(fetchImpl, input);
   const payload = await slackJson(
@@ -88,6 +88,7 @@ export async function postSlackApiMessage(
       text: input.text,
       unfurl_links: false,
       unfurl_media: false,
+      ...(input.threadTs ? { thread_ts: input.threadTs } : {}),
     }),
     "application/json"
   );

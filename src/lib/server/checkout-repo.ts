@@ -21,6 +21,7 @@ import { assessMileage, mileageOverrideAllowed, odometerNearEnough, readingIsImp
 import { type CaptureNote } from "@/lib/capture-note";
 import { unitKey } from "@/lib/photo-check";
 import { displayPlate, generateId } from "@/lib/utils";
+import type { UnitMoveEntry } from "@/lib/move-check";
 import {
   CheckoutReport,
   Company,
@@ -70,6 +71,7 @@ import {
   localListReports,
   localListVehicles,
   localPatchReport,
+  localMoveCheckout,
   localPutReport,
   localSetAlertArchived,
   localSetReportArchived,
@@ -141,6 +143,8 @@ import {
   pgListReports,
   pgListVehicleReports,
   pgListVehicles,
+  pgMoveCheckoutReport,
+  pgCheckoutSlackThread,
   pgPutReport,
   pgSetAlertArchived,
   pgSetReportArchived,
@@ -755,6 +759,53 @@ export async function resendReportToSlack(
 export async function getReport(orgId: string, id: string): Promise<CheckoutReport | undefined> {
   const mode = assertConfigured();
   return mode === "postgres" ? pgGetReport(orgId, id) : localGetReport(id);
+}
+
+export async function moveReportToVehicle(
+  orgId: string,
+  input: {
+    reportId: string;
+    targetVehicleId: string;
+    entry: UnitMoveEntry;
+    alertLabel: string;
+    digestLabel: string;
+  }
+): Promise<CheckoutReport> {
+  const mode = assertConfigured();
+  const moved =
+    mode === "postgres"
+      ? await pgMoveCheckoutReport(orgId, {
+          reportId: input.reportId,
+          targetVehicleId: input.targetVehicleId,
+          moveEntryJson: JSON.stringify([input.entry]),
+          alertLabel: input.alertLabel,
+          digestLabel: input.digestLabel,
+        })
+      : Boolean(
+          await localMoveCheckout({
+            reportId: input.reportId,
+            targetVehicleId: input.targetVehicleId,
+            entry: input.entry,
+            alertLabel: input.alertLabel,
+            digestLabel: input.digestLabel,
+          })
+        );
+  if (!moved) throw new SharedBackendError("That unit is in another fleet.", 409);
+  const report =
+    mode === "postgres"
+      ? await pgGetReport(orgId, input.reportId)
+      : await localGetReport(input.reportId);
+  if (!report) throw new SharedBackendError("Checkout report not found", 404);
+  return report;
+}
+
+export async function checkoutSlackThread(
+  orgId: string,
+  reportId: string
+): Promise<{ ts: string; channel?: string } | null> {
+  const mode = assertConfigured();
+  if (mode !== "postgres") return null;
+  return pgCheckoutSlackThread(orgId, reportId);
 }
 
 export async function getPriorReports(
