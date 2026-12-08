@@ -11,6 +11,7 @@ import {
   VehicleKnownIssue,
 } from "./types";
 import type { FleetSettings } from "./fleet-settings";
+import type { RankedMoveUnit } from "./move-check";
 
 export interface SharedFleet {
   id: string;
@@ -266,6 +267,23 @@ export async function updateSharedVehicleService(
     body: JSON.stringify(patch),
   });
   return data.vehicle;
+}
+
+export async function fetchMoveCheckOptions(reportId: string): Promise<{
+  units: RankedMoveUnit[];
+  hasSlackThread: boolean;
+}> {
+  return api(`/api/checkout-reports/${encodeURIComponent(reportId)}/move`);
+}
+
+export async function moveCheckoutToUnit(
+  reportId: string,
+  input: { vehicleId: string; note?: string; notifySlack?: boolean }
+): Promise<{ report: CheckoutReport; slack: "skipped" | "sent" | "no_thread" | "failed" }> {
+  return api(`/api/checkout-reports/${encodeURIComponent(reportId)}/move`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 export async function setCheckoutReportArchived(

@@ -1,6 +1,7 @@
 import { RAD_CAB_COMPANY_ID } from "../company-rules";
 import { odometerForStorage } from "../odometer-input";
 import { parseKnownDamageList } from "../known-damage";
+import { parseSlackThreadProgress } from "../slack-files";
 import { mergeRadCabKnownSeed } from "../rad-cab-known-seed";
 import type { RepairDigestItem } from "../repair-digest";
 import {
@@ -2511,4 +2512,222 @@ export async function seedRadCabKnownNotFixing(db: OrgDb, orgId: string): Promis
     await setVehicleKnownDamage(db, orgId, vehicleId, stored);
   }
   return added;
+}
+
+export async function ensureReportUnitMovesColumn(db: OrgDb): Promise<void> {
+  await db.query(`ALTER TABLE checkout_reports ADD COLUMN IF NOT EXISTS unit_moves JSONB`);
+}
+
+/**
+ * Move one check onto another unit in the same statement.
+ * The report, its alerts, repair-digest rows, and known-damage items that
+ * came from this check all change together. Last mileage is rebuilt for both
+ * units from the checks that are still on them. Returns false when the target
+ * is missing, archived, the same unit, or in another fleet — and changes nothing.
+ */
+export async function moveCheckoutReport(
+  db: OrgDb,
+  orgId: string,
+  input: {
+    reportId: string;
+    targetVehicleId: string;
+    /** One audit entry, stored as a JSON array so it can be appended. */
+    moveEntryJson: string;
+    alertLabel: string;
+    digestLabel: string;
+  }
+): Promise<{ moved: boolean }> {
+  const scoped = org(orgId);
+  await ensureReportUnitMovesColumn(db);
+  const rows = await db.query(
+    `WITH report_row AS (
+       SELECT id, vehicle_id, odometer, completed_at, created_at, archived_at
+       FROM checkout_reports
+       WHERE id = $1 AND org_id = $2
+     ),
+     source_v AS (
+       SELECT v.id, v.company_id, v.fleet_id, v.known_damage, v.org_id
+       FROM vehicles v
+       JOIN report_row r ON r.vehicle_id = v.id
+       WHERE v.org_id = $2
+     ),
+     target_v AS (
+       SELECT id, company_id, fleet_id, archived_at, unit_number, plate, year, make, model
+       FROM vehicles
+       WHERE id = $3 AND org_id = $2
+     ),
+     eligible AS (
+       SELECT 1
+       FROM report_row r
+       JOIN source_v s ON s.id = r.vehicle_id
+       JOIN target_v t ON TRUE
+       WHERE s.id <> t.id
+         AND s.company_id = t.company_id
+         AND t.archived_at IS NULL
+         AND (
+           (NULLIF(btrim(s.fleet_id), '') IS NOT NULL AND s.fleet_id = t.fleet_id)
+           OR (NULLIF(btrim(s.fleet_id), '') IS NULL AND NULLIF(btrim(t.fleet_id), '') IS NULL)
+         )
+     ),
+     known_parts AS (
+       SELECT
+         COALESCE(
+           jsonb_agg(elem ORDER BY elem->>'id') FILTER (WHERE elem->>'sourceReportId' = $1),
+           '[]'::jsonb
+         ) AS moving,
+         COALESCE(
+           jsonb_agg(elem ORDER BY elem->>'id') FILTER (
+             WHERE COALESCE(elem->>'sourceReportId', '') <> $1
+           ),
+           '[]'::jsonb
+         ) AS staying
+       FROM source_v s
+       LEFT JOIN LATERAL jsonb_array_elements(COALESCE(s.known_damage, '[]'::jsonb)) AS elem ON TRUE
+     ),
+     moved AS (
+       UPDATE checkout_reports r
+       SET vehicle_id = t.id,
+           unit_number = t.unit_number,
+           plate = t.plate,
+           year = t.year,
+           make = t.make,
+           model = t.model,
+           inspection_form = (
+             SELECT CASE
+               WHEN cleared IS NULL THEN NULL
+               WHEN cleared->'captureNote' = '{}'::jsonb THEN cleared - 'captureNote'
+               ELSE cleared
+             END
+             FROM (
+               SELECT r.inspection_form
+                 #- '{captureNote,unitOverride}'
+                 #- '{captureNote,mileageOverride}' AS cleared
+             ) cleared_form
+           ),
+           unit_moves = COALESCE(r.unit_moves, '[]'::jsonb) || $4::jsonb
+       FROM target_v t
+       WHERE r.id = $1
+         AND r.org_id = $2
+         AND r.vehicle_id IS DISTINCT FROM t.id
+         AND EXISTS (SELECT 1 FROM eligible)
+       RETURNING r.id
+     ),
+     moved_alerts AS (
+       UPDATE fleet_alerts a
+       SET vehicle_id = (SELECT id FROM target_v),
+           vehicle_plate = $5
+       WHERE a.org_id = $2
+         AND a.report_id = $1
+         AND a.type IS DISTINCT FROM 'wrong_unit'
+         AND EXISTS (SELECT 1 FROM moved)
+       RETURNING a.id
+     ),
+     cleared_flags AS (
+       DELETE FROM fleet_alerts a
+       WHERE a.org_id = $2
+         AND a.report_id = $1
+         AND a.type = 'wrong_unit'
+         AND EXISTS (SELECT 1 FROM moved)
+       RETURNING a.id
+     ),
+     moved_digest AS (
+       UPDATE repair_digest_items d
+       SET vehicle_id = (SELECT id FROM target_v),
+           unit_label = $6
+       WHERE d.org_id = $2
+         AND d.report_id = $1
+         AND EXISTS (SELECT 1 FROM moved)
+       RETURNING d.id
+     ),
+     source_mileage AS (
+       SELECT r.odometer
+       FROM checkout_reports r
+       WHERE r.org_id = $2
+         AND r.vehicle_id = (SELECT id FROM source_v)
+         AND r.id <> $1
+         AND r.archived_at IS NULL
+       ORDER BY r.completed_at DESC, r.created_at DESC
+       LIMIT 1
+     ),
+     target_mileage AS (
+       SELECT q.odometer
+       FROM (
+         SELECT r.odometer, r.completed_at, r.created_at
+         FROM checkout_reports r
+         WHERE r.org_id = $2
+           AND r.vehicle_id = (SELECT id FROM target_v)
+           AND r.archived_at IS NULL
+         UNION ALL
+         SELECT r.odometer, r.completed_at, r.created_at
+         FROM report_row r
+         WHERE r.archived_at IS NULL
+       ) q
+       ORDER BY q.completed_at DESC, q.created_at DESC
+       LIMIT 1
+     ),
+     upd_source AS (
+       UPDATE vehicles v
+       SET known_damage = CASE
+             WHEN jsonb_array_length(COALESCE((SELECT moving FROM known_parts), '[]'::jsonb)) > 0
+               THEN (SELECT staying FROM known_parts)
+             ELSE v.known_damage
+           END,
+           last_mileage = (SELECT odometer FROM source_mileage)
+       WHERE v.id = (SELECT id FROM source_v)
+         AND v.org_id = $2
+         AND EXISTS (SELECT 1 FROM moved)
+         AND v.id IS DISTINCT FROM (SELECT id FROM target_v)
+       RETURNING v.id
+     ),
+     upd_target AS (
+       UPDATE vehicles v
+       SET known_damage = CASE
+             WHEN jsonb_array_length(COALESCE((SELECT moving FROM known_parts), '[]'::jsonb)) > 0
+               THEN COALESCE(v.known_damage, '[]'::jsonb) || (SELECT moving FROM known_parts)
+             ELSE v.known_damage
+           END,
+           last_mileage = (SELECT odometer FROM target_mileage)
+       WHERE v.id = (SELECT id FROM target_v)
+         AND v.org_id = $2
+         AND EXISTS (SELECT 1 FROM moved)
+         AND v.id IS DISTINCT FROM (SELECT id FROM source_v)
+       RETURNING v.id
+     )
+     SELECT
+       (SELECT COUNT(*) FROM moved) AS moved,
+       (SELECT COUNT(*) FROM moved_alerts) AS alerts,
+       (SELECT COUNT(*) FROM cleared_flags) AS cleared,
+       (SELECT COUNT(*) FROM moved_digest) AS digest,
+       (SELECT COUNT(*) FROM upd_source) AS source_updated,
+       (SELECT COUNT(*) FROM upd_target) AS target_updated`,
+    [
+      input.reportId,
+      scoped,
+      input.targetVehicleId,
+      input.moveEntryJson,
+      input.alertLabel,
+      input.digestLabel,
+    ]
+  );
+  return { moved: Number(rows[0]?.moved ?? 0) > 0 };
+}
+
+/** Thread id stored on the checkout Slack delivery, if the post landed. */
+export async function checkoutSlackThread(
+  db: OrgDb,
+  orgId: string,
+  reportId: string
+): Promise<{ ts: string; channel?: string } | null> {
+  const rows = await db.query(
+    `SELECT body
+     FROM slack_deliveries
+     WHERE org_id = $1 AND report_id = $2 AND kind = 'checkout'
+     LIMIT 1`,
+    [org(orgId), reportId]
+  );
+  const raw = rows[0]?.body;
+  const body = raw == null ? null : typeof raw === "string" ? raw : JSON.stringify(raw);
+  const progress = parseSlackThreadProgress(body);
+  if (!progress.ts) return null;
+  return progress.channel ? { ts: progress.ts, channel: progress.channel } : { ts: progress.ts };
 }

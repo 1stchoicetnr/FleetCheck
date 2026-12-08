@@ -1,5 +1,6 @@
 import type { PhotoQualityOverride } from "./photo-override";
 import type { CheckoutInspectionForm } from "./inspection-form";
+import type { UnitMoveEntry } from "./move-check";
 
 export type UserRole = "super_admin" | "management" | "tech" | "driver";
 
@@ -163,6 +164,8 @@ export interface CheckoutReport {
   sentAt?: string;
   /** ISO timestamp when Office archived this report. Absent = visible in the default list. */
   archivedAt?: string;
+  /** Office moves of this check onto another unit, oldest first. */
+  unitMoves?: UnitMoveEntry[];
 }
 
 /** In-progress checkout report saved locally for offline resume. */

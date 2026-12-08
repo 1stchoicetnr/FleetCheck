@@ -37,6 +37,13 @@ import {
 } from "@/lib/fleet-settings";
 import type { StoredFeedback } from "@/lib/feedback";
 import type { RepairDigestItem } from "@/lib/repair-digest";
+import { parseKnownDamageList } from "@/lib/known-damage";
+import {
+  clearUnitFlags,
+  isWrongUnitFlagAlert,
+  unitsShareFleet,
+  type UnitMoveEntry,
+} from "@/lib/move-check";
 
 const STORE_PATH = path.join(process.cwd(), ".data", "shared.json");
 
@@ -543,6 +550,70 @@ export async function localFindReportByIdempotency(
 ): Promise<CheckoutReport | undefined> {
   const store = await localEnsureSeed();
   return store.reports.find((report) => report.idempotencyKey === key);
+}
+
+function storedKnown<T extends { vehicleId?: string }>(list: T[]): Omit<T, "vehicleId">[] {
+  return list.map((item) => {
+    const { vehicleId: _vehicleId, ...rest } = item;
+    void _vehicleId;
+    return rest;
+  });
+}
+
+/** One write: the check, its alerts, digest rows, and known-damage links move together. */
+export async function localMoveCheckout(input: {
+  reportId: string;
+  targetVehicleId: string;
+  entry: UnitMoveEntry;
+  alertLabel: string;
+  digestLabel: string;
+}): Promise<CheckoutReport | undefined> {
+  return enqueueWrite(async () => {
+    const store = await loadAndSeedUnlocked();
+    const idx = store.reports.findIndex((report) => report.id === input.reportId);
+    if (idx < 0) return undefined;
+    const report = store.reports[idx];
+    const source = store.vehicles.find((vehicle) => vehicle.id === report.vehicleId);
+    const target = store.vehicles.find((vehicle) => vehicle.id === input.targetVehicleId);
+    if (!source || !target || source.id === target.id || target.archivedAt) return undefined;
+    if (!unitsShareFleet(source, target)) return undefined;
+    const next: CheckoutReport = {
+      ...report,
+      vehicleId: target.id,
+      unitNumber: target.unitNumber,
+      plate: target.plate,
+      year: target.year,
+      make: target.make,
+      model: target.model,
+      inspectionForm: clearUnitFlags(report.inspectionForm),
+      unitMoves: [...(report.unitMoves ?? []), input.entry],
+    };
+    store.reports[idx] = next;
+    store.alerts = (store.alerts ?? []).flatMap((alert) => {
+      if (alert.reportId !== report.id) return [alert];
+      if (isWrongUnitFlagAlert(alert, report.id)) return [];
+      return [{ ...alert, vehicleId: target.id, vehiclePlate: input.alertLabel }];
+    });
+    store.repairDigest = (store.repairDigest ?? []).map((item) =>
+      item.reportId === report.id
+        ? { ...item, vehicleId: target.id, unitLabel: input.digestLabel }
+        : item
+    );
+    const known = { ...(store.knownDamage ?? {}) };
+    const sourceList = parseKnownDamageList(known[source.id] ?? [], source.id);
+    const moving = sourceList.filter((item) => item.sourceReportId === report.id);
+    if (moving.length) {
+      const staying = sourceList.filter((item) => item.sourceReportId !== report.id);
+      const targetList = parseKnownDamageList(known[target.id] ?? [], target.id);
+      known[source.id] = storedKnown(staying);
+      known[target.id] = storedKnown([...targetList, ...moving]);
+      store.knownDamage = known;
+    }
+    applyLiveMileage(store, source.id);
+    applyLiveMileage(store, target.id);
+    await writeStore(store);
+    return next;
+  });
 }
 
 export async function localPutReport(report: CheckoutReport): Promise<CheckoutReport> {
