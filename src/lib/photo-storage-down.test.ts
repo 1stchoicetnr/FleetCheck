@@ -152,7 +152,7 @@ test("photo storage down stays queued, waits minutes, and does not ask the drive
   assert.equal(fixable.permanent, true);
   assert.equal(
     outboxLines([fixable], { signedIn: true, role: "driver" })[0]?.fixHref,
-    "/checkout/draft-unit-11"
+    "/checkout/draft-unit-11?fix=header"
   );
   assert.deepEqual(calls, ["upload"]);
 });

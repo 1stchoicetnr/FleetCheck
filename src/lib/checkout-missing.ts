@@ -118,7 +118,7 @@ export function checkoutFixHref(
 ): string | undefined {
   if (isPhotoStorageDownMessage(message)) return undefined;
   if (outboxOdometerNeedsFix(message, odometer)) return `/checkout/${draftId}?focus=odometer`;
-  if (isDriverFixableOutboxError(message)) return `/checkout/${draftId}`;
+  if (isDriverFixableOutboxError(message)) return `/checkout/${draftId}?fix=header`;
   return undefined;
 }
 

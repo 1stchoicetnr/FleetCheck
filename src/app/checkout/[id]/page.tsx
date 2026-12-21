@@ -32,6 +32,7 @@ import {
   getCachedCompanies,
   getCachedVehicles,
   getCheckoutDraft,
+  listCheckoutOutbox,
   saveCachedCompanies,
   saveCachedVehicles,
   saveCheckoutDraft,
@@ -45,9 +46,17 @@ import {
   readUnitStickerPhoto,
   SharedVehicle,
 } from "@/lib/checkout-api";
-import { submitCheckoutFromDraft } from "@/lib/checkout-outbox";
+import { fixQueuedCheckoutHeader, retryCheckoutOutbox, submitCheckoutFromDraft } from "@/lib/checkout-outbox";
 import { driverUploadMessage } from "@/lib/delivery-status";
 import { isDriverFixableOutboxError } from "@/lib/checkout-missing";
+import {
+  DISPATCHER_REQUIRED_MESSAGE,
+  dispatcherNameError,
+  headerFixFieldsForQueuedCheck,
+  type HeaderFixField,
+  type HeaderFixValues,
+} from "@/lib/checkout-header-fix";
+import { FailedCheckHeaderFix } from "@/components/failed-check-header-fix";
 import { isPhotoStorageDownMessage, PHOTO_STORAGE_DRIVER_COPY } from "@/lib/photo-storage-down";
 import { isOdometerFixableMessage, odometerStartError, parseOdometerInput } from "@/lib/odometer-input";
 import { isGenericDriverName } from "@/lib/driver-name";
@@ -152,6 +161,11 @@ function CheckoutCapturePage() {
   const odometerEditFor = useRef("");
   const odometerOverrideRef = useRef<number | undefined>(undefined);
   const mileageConfirmRef = useRef<string | undefined>(undefined);
+  const dispatcherOverrideRef = useRef<string | undefined>(undefined);
+  const [headerFixFields, setHeaderFixFields] = useState<HeaderFixField[]>([]);
+  const [headerFixValues, setHeaderFixValues] = useState<HeaderFixValues>({});
+  const [headerFixError, setHeaderFixError] = useState("");
+  const [headerFixSaving, setHeaderFixSaving] = useState(false);
 
   useCheckoutFeedbackMeta({
     unitId: vehicle?.id,
@@ -247,6 +261,42 @@ function CheckoutCapturePage() {
       setPhotoFlags(d.photoFlags ?? {});
       setSignatureDataUrl(d.signatureDataUrl ?? "");
       setSignedAt(d.signedAt ?? "");
+      setHeaderFixValues({
+        dispatcherName: d.dispatcherName,
+        make: d.make,
+        model: d.model,
+        year: d.year,
+        unitNumber: d.unitNumber,
+      });
+      const queued = (await listCheckoutOutbox().catch(() => [])).find((item) => item.draftId === d.id);
+      if (queued && searchParams.get("focus") !== "odometer") {
+        const fields = headerFixFieldsForQueuedCheck(queued);
+        if (fields.length > 0) {
+          setHeaderFixFields(fields);
+          setHeaderFixValues({
+            dispatcherName: queued.dispatcherName || d.dispatcherName,
+            make: queued.make || d.make,
+            model: queued.model || d.model,
+            year: String(queued.year || d.year),
+            unitNumber: queued.unitNumber || d.unitNumber,
+          });
+          setSavedOnPhone(true);
+          setSubmitError(
+            queued.lastError
+              ? driverUploadMessage(queued.lastError)
+              : DISPATCHER_REQUIRED_MESSAGE
+          );
+        }
+      } else if (
+        searchParams.get("fix") === "header" ||
+        (d.signedAt && dispatcherNameError(d.dispatcherName))
+      ) {
+        setHeaderFixFields(["dispatcherName"]);
+        if (d.signedAt) {
+          setSavedOnPhone(true);
+          setSubmitError(DISPATCHER_REQUIRED_MESSAGE);
+        }
+      }
       const powertrain = inferPowertrain(d.make, d.model, d.inspectionForm?.powertrain);
       const form = applyPowertrainToForm(
         d.inspectionForm ??
@@ -449,6 +499,13 @@ function CheckoutCapturePage() {
       setSubmitError("Sign the report before submitting.");
       return;
     }
+    const dispatcher = (dispatcherOverrideRef.current ?? draft.dispatcherName).trim();
+    if (!dispatcher) {
+      setHeaderFixFields(["dispatcherName"]);
+      setSubmitError(DISPATCHER_REQUIRED_MESSAGE);
+      setSavedOnPhone(true);
+      return;
+    }
     if (!inspectionValid.ok) {
       setSubmitError(inspectionValid.error);
       setShowPrecheckErrors(true);
@@ -516,7 +573,7 @@ function CheckoutCapturePage() {
         odometer: parsedOdometer.miles,
         driverName: user.name,
         driverUserId: user.id,
-        dispatcherName: draft.dispatcherName,
+        dispatcherName: dispatcherOverrideRef.current ?? draft.dispatcherName,
         type: draft.type,
         inspectionForm: {
           ...inspectionValid.form,
@@ -546,7 +603,18 @@ function CheckoutCapturePage() {
       if (result.state === "sent") setCompleted(result.report);
       else {
         setSavedOnPhone(true);
-        if (result.error) setSubmitError(driverUploadMessage(result.error));
+        if (result.error) {
+          setSubmitError(driverUploadMessage(result.error));
+          const fields = headerFixFieldsForQueuedCheck({
+            lastError: result.error,
+            dispatcherName: dispatcherOverrideRef.current ?? draft.dispatcherName,
+            make: draft.make,
+            model: draft.model,
+            year: draft.year,
+            unitNumber: draft.unitNumber,
+          });
+          if (fields.length > 0) setHeaderFixFields(fields);
+        }
       }
     } catch (err) {
       setSavedOnPhone(true);
@@ -664,10 +732,57 @@ function CheckoutCapturePage() {
     await handleSubmit();
   }
 
+  async function saveHeaderFix() {
+    if (!draft) return;
+    setHeaderFixSaving(true);
+    setHeaderFixError("");
+    try {
+      const result = await fixQueuedCheckoutHeader(draft.id, headerFixValues);
+      if (result.error) {
+        setHeaderFixError(result.error);
+        return;
+      }
+      const dispatcherName = (headerFixValues.dispatcherName ?? draft.dispatcherName).trim();
+      dispatcherOverrideRef.current = dispatcherName;
+      const next: CheckoutDraft = {
+        ...draft,
+        dispatcherName,
+        make: (headerFixValues.make ?? draft.make).trim() || draft.make,
+        model: (headerFixValues.model ?? draft.model).trim() || draft.model,
+        year: String(headerFixValues.year ?? draft.year).trim() || draft.year,
+        unitNumber: (headerFixValues.unitNumber ?? draft.unitNumber)?.trim() || draft.unitNumber,
+        updatedAt: new Date().toISOString(),
+      };
+      setDraft(next);
+      const queued = (await listCheckoutOutbox().catch(() => [])).some((item) => item.draftId === draft.id);
+      if (queued) {
+        await retryCheckoutOutbox();
+        const stillQueued = (await listCheckoutOutbox().catch(() => [])).some(
+          (item) => item.draftId === draft.id
+        );
+        if (!stillQueued) {
+          setSavedOnPhone(false);
+          setSubmitError("");
+          router.push("/my-checks");
+          return;
+        }
+        setSavedOnPhone(true);
+        setSubmitError("Trying again. Stay on this page until it says Sent.");
+        return;
+      }
+      setSavedOnPhone(false);
+      await handleSubmit();
+    } catch (err) {
+      setHeaderFixError(err instanceof Error ? err.message : "Could not save this check.");
+    } finally {
+      setHeaderFixSaving(false);
+    }
+  }
+
   if (savedOnPhone && !completed) {
     const needsSignIn = submitError.includes("Sign in first");
     const storageDown = isPhotoStorageDownMessage(submitError);
-    const needsFix = !storageDown && isDriverFixableOutboxError(submitError);
+    const needsFix = !storageDown && (isDriverFixableOutboxError(submitError) || headerFixFields.length > 0);
     return (
       <div className="min-h-screen bg-gray-50">
         <AppHeader title={needsFix ? "Not sent" : "Didn't finish uploading"} backHref="/dashboard" />
@@ -688,7 +803,19 @@ function CheckoutCapturePage() {
                   : "It is still on this phone, including any photos that are still waiting. Retry will not create a second report."}
             </p>
             {submitError && !storageDown && <p className="text-sm font-medium">{submitError}</p>}
-            {needsFix && (
+            {needsFix && headerFixFields.length > 0 && (
+              <FailedCheckHeaderFix
+                fields={headerFixFields}
+                values={headerFixValues}
+                error={headerFixError}
+                saving={headerFixSaving}
+                onChange={(field, value) =>
+                  setHeaderFixValues((prev) => ({ ...prev, [field]: value }))
+                }
+                onSave={() => void saveHeaderFix()}
+              />
+            )}
+            {needsFix && headerFixFields.length === 0 && (
               <Button
                 size="lg"
                 className="w-full"

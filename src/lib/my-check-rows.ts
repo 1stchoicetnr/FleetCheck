@@ -1,16 +1,23 @@
 import { previousDayOutboxMessage } from "./checkout-draft-day";
+import {
+  headerFixFieldsForQueuedCheck,
+  type HeaderFixField,
+} from "./checkout-header-fix";
 import { reconcileOutboxWithServer, type ServerCheckStatus } from "./checkout-reconcile";
 import { isBeforeRolloutSlate } from "./rollout-slate";
 import { driverUnitWithPlate } from "./driver-unit";
 
 export interface MyCheckOutbox {
   id: string;
+  draftId?: string;
   serverReportId?: string;
   unitNumber: string;
   plate?: string;
   year: number;
   make: string;
   model: string;
+  dispatcherName?: string;
+  lastError?: string;
   createdAt: string;
   signedAt?: string;
   capturedAt?: string;
@@ -38,6 +45,10 @@ export interface MyCheckRow {
   archivedAt?: string;
   /** Shown when this phone still has yesterday's check. */
   note?: string;
+  /** Draft on this phone, so a failed check can be fixed without starting over. */
+  draftId?: string;
+  dispatcherName?: string;
+  headerFixFields?: HeaderFixField[];
 }
 
 /**
@@ -57,6 +68,7 @@ export function buildMyCheckRows(input: {
   for (const item of keep) {
     waitingIds.add(item.id);
     if (item.serverReportId) waitingIds.add(item.serverReportId);
+    const headerFixFields = headerFixFieldsForQueuedCheck(item);
     byId.set(item.serverReportId || item.id, {
       id: item.serverReportId || item.id,
       title: driverUnitWithPlate(item.unitNumber, item.plate),
@@ -65,6 +77,9 @@ export function buildMyCheckRows(input: {
       localOnly: !item.serverReportId,
       unfinished: true,
       note: previousDayOutboxMessage(item, now) ?? undefined,
+      draftId: item.draftId,
+      dispatcherName: item.dispatcherName,
+      headerFixFields: headerFixFields.length > 0 ? headerFixFields : undefined,
     });
   }
   for (const report of input.local) {
