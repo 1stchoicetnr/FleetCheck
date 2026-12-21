@@ -23,12 +23,21 @@ import {
   deleteCheckoutDraft,
   deleteCheckoutOutboxItem,
   saveCheckoutReport,
+  getCheckoutDraft,
   getCheckoutOutboxItem,
   getCheckoutReportById,
   getPendingSyncCount,
   listCheckoutOutbox,
+  saveCheckoutDraft,
   saveCheckoutOutboxItem,
 } from "./storage";
+import {
+  applyCheckoutHeaderFix,
+  headerFixFieldsForQueuedCheck,
+  headerFixValuesError,
+  type HeaderFixValues,
+} from "./checkout-header-fix";
+import { saveLastDispatcherName } from "./checkout-prefs";
 import type { CheckoutReport, CheckoutType, PhotoAngle, PhotoFlagState } from "./types";
 import type { CheckoutInspectionForm } from "./inspection-form";
 import { registerCheckoutBackgroundSync } from "./checkout-flush";
@@ -107,6 +116,50 @@ export async function clearCheckoutOutboxItem(id: string): Promise<number> {
     `[outbox] cleared item=${id} server=${item?.serverReportId ?? "none"} unit=${item?.unitNumber ?? "?"}`
   );
   return getPendingSyncCount();
+}
+
+/**
+ * Save the missing header on the draft and the queued copy, then send that same
+ * check. The outbox key, photos, and signature stay as they are.
+ */
+export async function fixQueuedCheckoutHeader(
+  draftId: string,
+  values: HeaderFixValues
+): Promise<{ error?: string }> {
+  const items = await listCheckoutOutbox();
+  const item = items.find((row) => row.draftId === draftId);
+  const draft = await getCheckoutDraft(draftId);
+  if (!item && !draft) return { error: "This check is no longer on this phone." };
+  const fields = headerFixFieldsForQueuedCheck(
+    item ?? {
+      lastError: "Missing required checkout fields: dispatcher",
+      dispatcherName: draft?.dispatcherName,
+      make: draft?.make,
+      model: draft?.model,
+      year: draft?.year,
+      unitNumber: draft?.unitNumber,
+    }
+  );
+  const problem = headerFixValuesError(fields.length ? fields : ["dispatcherName"], {
+    dispatcherName: values.dispatcherName ?? item?.dispatcherName ?? draft?.dispatcherName,
+    make: values.make ?? item?.make ?? draft?.make,
+    model: values.model ?? item?.model ?? draft?.model,
+    year: values.year ?? (item ? String(item.year) : draft?.year),
+    unitNumber: values.unitNumber ?? item?.unitNumber ?? draft?.unitNumber,
+  });
+  if (problem) return { error: problem };
+  const fixed = applyCheckoutHeaderFix({
+    draft,
+    item,
+    values,
+    nowIso: new Date().toISOString(),
+  });
+  if (fixed.draft) await saveCheckoutDraft(fixed.draft);
+  if (fixed.item) await saveCheckoutOutboxItem(fixed.item);
+  if (fixed.item?.dispatcherName || fixed.draft?.dispatcherName) {
+    saveLastDispatcherName(fixed.item?.dispatcherName || fixed.draft?.dispatcherName || "");
+  }
+  return {};
 }
 
 /** Send waiting checks now. A stopped upload is released so Retry can try again. */

@@ -54,9 +54,12 @@ import {
   UNIT_NUMBER_LABEL,
 } from "@/lib/inspection-form";
 import {
+  getLastDispatcherName,
   getLastVehicleId,
+  saveLastDispatcherName,
   saveLastVehicleId,
 } from "@/lib/checkout-prefs";
+import { dispatcherNameError } from "@/lib/checkout-header-fix";
 import { odometerStartError, parseOdometerInput } from "@/lib/odometer-input";
 import { assessMileage, mileageOverrideAllowed, roleMayCorrectOdometer } from "@/lib/odometer-range";
 import { driverUnitWithPlate } from "@/lib/driver-unit";
@@ -132,6 +135,12 @@ function CheckoutStartPage() {
   }, [user, router]);
 
   useEffect(() => {
+    if (searchParams.get("draft")) return;
+    const saved = getLastDispatcherName();
+    if (saved) setDispatcherName((prev) => prev || saved);
+  }, [searchParams]);
+
+  useEffect(() => {
     if (user) setDriverName(user.name);
   }, [user]);
 
@@ -183,7 +192,7 @@ function CheckoutStartPage() {
       setYear(draft.year);
       setMake(draft.make);
       setModel(draft.model);
-      setDispatcherName(draft.dispatcherName);
+      setDispatcherName(draft.dispatcherName.trim() || getLastDispatcherName());
       setFuelGauge(draft.inspectionForm?.fuelGauge || "");
       setCloverSerial(draft.inspectionForm?.cloverSerial ?? "");
       draftVehicleId.current = draft.vehicleId;
@@ -359,6 +368,7 @@ function CheckoutStartPage() {
     const parsedOdometer = parseOdometerInput(odometer);
     const fieldErrors: string[] = [];
     if (!parsedOdometer.ok) fieldErrors.push("odometer");
+    if (dispatcherNameError(dispatcherName)) fieldErrors.push("dispatcherName");
     if (isGenericDriverName(user.name)) fieldErrors.push("driverName");
     if (inferredPowertrain !== "ev" && !fuelGauge) fieldErrors.push("fuelGauge");
     if (!year.trim() || !make.trim() || !model.trim()) {
@@ -368,7 +378,7 @@ function CheckoutStartPage() {
     if (!addingUnit && !vehicleId) fieldErrors.push("vehicleId");
     if (fieldErrors.length || !parsedOdometer.ok) {
       setShowErrors(true);
-      setError("Fill the highlighted fields.");
+      setError(dispatcherNameError(dispatcherName) || "Fill the highlighted fields.");
       return;
     }
     if (mileageBlocked && mileageVerdict?.message) {
@@ -514,6 +524,7 @@ function CheckoutStartPage() {
         updatedAt: new Date().toISOString(),
       });
       saveLastVehicleId(companyId, vehicle.id);
+      saveLastDispatcherName(dispatcherName.trim());
       const resumeReview =
         Boolean(editingDraftId) && choice.id === editingDraftId && choice.reuseContent;
       router.push(resumeReview ? `/checkout/${choice.id}?phase=review` : `/checkout/${choice.id}`);
@@ -945,10 +956,11 @@ function CheckoutStartPage() {
                 </p>
               </div>
               <Input
-                label="Dispatcher (optional)"
+                label="Dispatcher"
                 value={dispatcherName}
                 onChange={(e) => setDispatcherName(e.target.value)}
                 placeholder="Who sent this unit out?"
+                error={showErrors ? dispatcherNameError(dispatcherName) : undefined}
               />
 
               <div>

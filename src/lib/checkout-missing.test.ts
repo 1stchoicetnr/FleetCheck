@@ -107,7 +107,7 @@ test("a stranded validation error tells the driver what is missing and how to fi
   assert.equal(isDriverFixableOutboxError(failed.lastError), true);
 
   const lines = outboxLines([failed], { signedIn: true, role: "driver" });
-  assert.equal(lines[0]?.fixHref, "/checkout/draft-unit-11");
+  assert.equal(lines[0]?.fixHref, "/checkout/draft-unit-11?fix=header");
   assert.match(lines[0]?.problem ?? "", /Not sent\. Here's what's missing: dispatcher, make/);
 });
 
