@@ -1,14 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
-import { OFFICE_COOKIE, verifyOfficeToken } from "@/lib/server/office-token";
+import { adminDeniedRedirect, adminPageAllowed } from "@/lib/admin-gate";
+import { SESSION_COOKIE } from "@/lib/server/auth-tokens";
+import { OFFICE_COOKIE } from "@/lib/server/office-token";
+import { resolveRequestAuth } from "@/lib/server/request-auth";
 
-/** Server-side gate: /admin pages need a valid office session cookie (set by POST /api/office-pin). */
+/**
+ * /admin pages: legacy Office PIN cookie, or a signed-in Manager / Owner.
+ * A missing Office PIN must not bounce account users back to /office.
+ */
 export async function middleware(req: NextRequest) {
-  const ok = await verifyOfficeToken(req.cookies.get(OFFICE_COOKIE)?.value);
-  if (ok) return NextResponse.next();
-  const url = req.nextUrl.clone();
-  url.pathname = "/office";
-  url.search = `?next=${encodeURIComponent(req.nextUrl.pathname)}`;
-  return NextResponse.redirect(url);
+  const allowed = await adminPageAllowed({
+    officeCookie: req.cookies.get(OFFICE_COOKIE)?.value,
+    sessionCookie: req.cookies.get(SESSION_COOKIE)?.value,
+    lookupSessionRole: async () => {
+      const auth = await resolveRequestAuth(req);
+      return auth.role;
+    },
+  });
+  if (allowed) return NextResponse.next();
+  return NextResponse.redirect(new URL(adminDeniedRedirect(req.nextUrl.pathname), req.url));
 }
 
-export const config = { matcher: ["/admin", "/admin/:path*"] };
+export const config = {
+  matcher: ["/admin", "/admin/:path*"],
+  runtime: "nodejs",
+};
