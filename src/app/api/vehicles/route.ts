@@ -21,6 +21,7 @@ import {
   type RequestAuth,
 } from "@/lib/server/request-auth";
 import { parseIncludeArchived } from "@/lib/vehicle-archive";
+import { newVehicleCreateDenial } from "@/lib/vehicle-write-access";
 import type { Powertrain } from "@/lib/inspection-form";
 
 export const runtime = "nodejs";
@@ -139,6 +140,9 @@ export async function POST(req: Request) {
       const orgId = auth.orgId;
       const existing = await findVehicleByPlate(orgId, body.companyId, body.plate);
       if (existing) {
+        if (!auth.userId) {
+          return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+        }
         const vehicle = await upsertVehicle(orgId, {
           companyId: existing.companyId,
           unitNumber: existing.unitNumber,
@@ -151,11 +155,12 @@ export async function POST(req: Request) {
         return NextResponse.json({ vehicle }, { status: 200 });
       }
       const settings = await getFleetSettings(orgId);
-      if (!settings.allowDriverAddVehicles) {
-        return NextResponse.json(
-          { error: "Only a manager can add units right now." },
-          { status: 403 }
-        );
+      const denial = newVehicleCreateDenial(
+        { role: auth.role, userId: auth.userId, officePin: false },
+        settings.allowDriverAddVehicles
+      );
+      if (denial) {
+        return NextResponse.json({ error: denial.error }, { status: denial.status });
       }
     }
     const vehicle = await upsertVehicle(auth.orgId, {
