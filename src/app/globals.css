@@ -59,6 +59,12 @@
     background: #000;
   }
 
+  .photo-lightbox-stage {
+    touch-action: none;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
   .photo-lightbox-frame {
     position: relative;
     display: inline-block;
@@ -67,6 +73,7 @@
     max-height: 100vh;
     max-height: 100dvh;
     transform-origin: center center;
+    touch-action: none;
     will-change: transform;
   }
 
@@ -81,6 +88,7 @@
     object-position: center;
     user-select: none;
     -webkit-user-drag: none;
+    touch-action: none;
   }
 }
 
