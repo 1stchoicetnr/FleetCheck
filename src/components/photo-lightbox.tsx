@@ -6,6 +6,21 @@ import { ChevronLeft, ChevronRight, Maximize2, X } from "lucide-react";
 import { normalizeChangeBox } from "@/lib/photo-box";
 import { photoThumbSrc } from "@/lib/photo-url";
 import { changeBoxStyle, coverImageRect, type CoverRect, type ViewerBox, type ViewerSlide } from "@/lib/photo-viewer";
+import {
+  MIN_SCALE,
+  RESET_VIEW,
+  cancelGesture,
+  clampView,
+  idleGesture,
+  pointerDown,
+  pointerMove,
+  pointerUp,
+  zoomViewAround,
+  type PhotoGestureState,
+  type Point,
+  type ZoomLayout,
+  type ZoomView,
+} from "@/lib/photo-zoom";
 
 export type LightboxPhoto = ViewerSlide;
 
@@ -19,22 +34,6 @@ export function ChangeBoxMark({ box }: { box: ViewerBox }) {
       aria-label="Likely change"
     />
   );
-}
-
-const MIN_SCALE = 1;
-const MAX_SCALE = 4;
-const DOUBLE_TAP_MS = 320;
-const SWIPE_PX = 48;
-
-function clamp(n: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, n));
-}
-
-function pointerDistance(
-  a: { x: number; y: number },
-  b: { x: number; y: number }
-) {
-  return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
 export function OfficePhotoThumb({
@@ -143,6 +142,34 @@ interface PhotoLightboxProps {
   onIndexChange: (index: number) => void;
 }
 
+function readLayout(
+  stage: HTMLDivElement | null,
+  image: HTMLImageElement | null
+): ZoomLayout {
+  return {
+    stage: {
+      width: stage?.clientWidth ?? 0,
+      height: stage?.clientHeight ?? 0,
+    },
+    image: {
+      width: image?.clientWidth ?? 0,
+      height: image?.clientHeight ?? 0,
+    },
+  };
+}
+
+function stagePoint(
+  stage: HTMLDivElement | null,
+  clientX: number,
+  clientY: number
+): Point {
+  const rect = stage?.getBoundingClientRect();
+  return {
+    x: clientX - (rect?.left ?? 0),
+    y: clientY - (rect?.top ?? 0),
+  };
+}
+
 export function PhotoLightbox({
   photos,
   index,
@@ -153,42 +180,36 @@ export function PhotoLightbox({
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
 
-  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
-  const pinchRef = useRef<{ distance: number; scale: number } | null>(null);
-  const panRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(
-    null
-  );
-  const swipeRef = useRef<{ x: number; y: number; y0: number; onImage: boolean } | null>(
-    null
-  );
-  const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null);
-  const scaleRef = useRef(1);
-  const offsetRef = useRef({ x: 0, y: 0 });
-  const movedRef = useRef(false);
+  const gestureRef = useRef<PhotoGestureState>(idleGesture());
+  const layoutRef = useRef<ZoomLayout>(readLayout(null, null));
   const stageRef = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const goRef = useRef<(delta: number) => void>(() => {});
+  const closeLightboxRef = useRef(onClose);
+  closeLightboxRef.current = onClose;
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  useEffect(() => {
-    scaleRef.current = scale;
-  }, [scale]);
-
-  useEffect(() => {
-    offsetRef.current = offset;
-  }, [offset]);
+  const applyView = useCallback((view: ZoomView) => {
+    const next = clampView(view, layoutRef.current);
+    gestureRef.current = { ...gestureRef.current, view: next };
+    setScale(next.scale);
+    setOffset({ x: next.x, y: next.y });
+  }, []);
 
   const resetTransform = useCallback(() => {
-    setScale(1);
-    setOffset({ x: 0, y: 0 });
-    scaleRef.current = 1;
-    offsetRef.current = { x: 0, y: 0 };
-    pinchRef.current = null;
-    panRef.current = null;
-    swipeRef.current = null;
+    gestureRef.current = idleGesture();
+    setScale(RESET_VIEW.scale);
+    setOffset({ x: RESET_VIEW.x, y: RESET_VIEW.y });
   }, []);
+
+  const measure = useCallback(() => {
+    layoutRef.current = readLayout(stageRef.current, imageRef.current);
+    applyView(gestureRef.current.view);
+  }, [applyView]);
 
   useEffect(() => {
     resetTransform();
@@ -202,16 +223,7 @@ export function PhotoLightbox({
     },
     [index, onIndexChange, photos.length]
   );
-
-  const applyScale = useCallback((next: number) => {
-    const clamped = clamp(next, MIN_SCALE, MAX_SCALE);
-    setScale(clamped);
-    scaleRef.current = clamped;
-    if (clamped <= MIN_SCALE) {
-      setOffset({ x: 0, y: 0 });
-      offsetRef.current = { x: 0, y: 0 };
-    }
-  }, []);
+  goRef.current = go;
 
   useEffect(() => {
     if (index == null || !mounted) return;
@@ -244,17 +256,43 @@ export function PhotoLightbox({
     if (index == null || !mounted) return;
     const stage = stageRef.current;
     if (!stage) return;
+
+    measure();
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => measure());
+    observer?.observe(stage);
+    if (imageRef.current) observer?.observe(imageRef.current);
+
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      applyScale(scaleRef.current * (e.deltaY < 0 ? 1.12 : 0.88));
+      const layout = layoutRef.current;
+      const focal = stagePoint(stage, e.clientX, e.clientY);
+      const factor = e.deltaY < 0 ? 1.12 : 0.88;
+      applyView(
+        zoomViewAround(gestureRef.current.view, gestureRef.current.view.scale * factor, focal, layout)
+      );
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      e.preventDefault();
     };
     stage.addEventListener("wheel", onWheel, { passive: false });
-    return () => stage.removeEventListener("wheel", onWheel);
-  }, [applyScale, index, mounted]);
+    stage.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => {
+      observer?.disconnect();
+      stage.removeEventListener("wheel", onWheel);
+      stage.removeEventListener("touchmove", onTouchMove);
+    };
+  }, [applyView, index, measure, mounted]);
 
   if (!mounted || index == null) return null;
   const photo = photos[index];
   if (!photo) return null;
+
+  const commitGesture = (next: PhotoGestureState) => {
+    gestureRef.current = next;
+    setScale(next.view.scale);
+    setOffset({ x: next.view.x, y: next.view.y });
+  };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
@@ -265,114 +303,60 @@ export function PhotoLightbox({
     } catch {
       // The pointer can already be gone. Zoom and swipe still follow the move events.
     }
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    movedRef.current = false;
 
-    const onImage = onLightboxPhoto(target);
-
-    if (pointersRef.current.size === 2) {
-      const pts = [...pointersRef.current.values()];
-      pinchRef.current = {
-        distance: pointerDistance(pts[0], pts[1]),
-        scale: scaleRef.current,
-      };
-      panRef.current = null;
-      swipeRef.current = null;
-      return;
-    }
-
-    if (scaleRef.current > MIN_SCALE) {
-      panRef.current = {
-        x: e.clientX,
-        y: e.clientY,
-        ox: offsetRef.current.x,
-        oy: offsetRef.current.y,
-      };
-      swipeRef.current = null;
-    } else {
-      swipeRef.current = { x: e.clientX, y: e.clientY, y0: e.clientY, onImage };
-      panRef.current = null;
-    }
+    layoutRef.current = readLayout(stageRef.current, imageRef.current);
+    const point = stagePoint(stageRef.current, e.clientX, e.clientY);
+    commitGesture(
+      pointerDown(
+        gestureRef.current,
+        {
+          id: e.pointerId,
+          x: point.x,
+          y: point.y,
+          t: Date.now(),
+          onImage: onLightboxPhoto(target),
+        },
+        layoutRef.current
+      )
+    );
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointersRef.current.has(e.pointerId)) return;
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (pointersRef.current.size >= 2 && pinchRef.current) {
-      const pts = [...pointersRef.current.values()];
-      const dist = pointerDistance(pts[0], pts[1]);
-      if (pinchRef.current.distance > 0) {
-        applyScale(pinchRef.current.scale * (dist / pinchRef.current.distance));
-      }
-      movedRef.current = true;
-      return;
-    }
-
-    if (panRef.current && scaleRef.current > MIN_SCALE) {
-      const dx = e.clientX - panRef.current.x;
-      const dy = e.clientY - panRef.current.y;
-      if (Math.abs(dx) + Math.abs(dy) > 4) movedRef.current = true;
-      const next = {
-        x: panRef.current.ox + dx,
-        y: panRef.current.oy + dy,
-      };
-      setOffset(next);
-      offsetRef.current = next;
-      return;
-    }
-
-    if (swipeRef.current) {
-      const dx = e.clientX - swipeRef.current.x;
-      const dy = e.clientY - swipeRef.current.y0;
-      if (Math.abs(dx) + Math.abs(dy) > 8) movedRef.current = true;
-    }
+    if (!gestureRef.current.pointers.some((pointer) => pointer.id === e.pointerId)) return;
+    const point = stagePoint(stageRef.current, e.clientX, e.clientY);
+    commitGesture(
+      pointerMove(
+        gestureRef.current,
+        { id: e.pointerId, x: point.x, y: point.y },
+        layoutRef.current
+      )
+    );
   };
 
   const endPointer = (e: React.PointerEvent<HTMLDivElement>) => {
-    const start = pointersRef.current.get(e.pointerId);
-    pointersRef.current.delete(e.pointerId);
-
-    if (pointersRef.current.size < 2) pinchRef.current = null;
-    if (pointersRef.current.size === 0) panRef.current = null;
-
-    if (pointersRef.current.size > 0) return;
-
-    const swipe = swipeRef.current;
-    swipeRef.current = null;
-
-    const now = Date.now();
-    const dx = start ? e.clientX - start.x : 0;
-    const dy = start ? e.clientY - start.y : 0;
-
-    if (
-      swipe &&
-      scaleRef.current <= MIN_SCALE &&
-      Math.abs(dx) >= SWIPE_PX &&
-      Math.abs(dx) > Math.abs(dy)
-    ) {
-      go(dx < 0 ? 1 : -1);
-      lastTapRef.current = null;
+    if (e.type === "pointercancel") {
+      commitGesture(cancelGesture(gestureRef.current, layoutRef.current));
       return;
     }
-
-    if (!movedRef.current && start) {
-      const prev = lastTapRef.current;
-      if (
-        prev &&
-        now - prev.t < DOUBLE_TAP_MS &&
-        Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 36
-      ) {
-        lastTapRef.current = null;
-        if (scaleRef.current > MIN_SCALE) applyScale(1);
-        else applyScale(2.5);
-        return;
-      }
-      lastTapRef.current = { t: now, x: e.clientX, y: e.clientY };
-
-      const onImage = onLightboxPhoto(e.target);
-      if (!onImage && !swipe?.onImage) onClose();
+    if (!gestureRef.current.pointers.some((pointer) => pointer.id === e.pointerId)) {
+      return;
     }
+    const point = stagePoint(stageRef.current, e.clientX, e.clientY);
+    const result = pointerUp(
+      gestureRef.current,
+      {
+        id: e.pointerId,
+        x: point.x,
+        y: point.y,
+        t: Date.now(),
+        onImage: gestureRef.current.press?.onImage ?? onLightboxPhoto(e.target),
+      },
+      layoutRef.current
+    );
+    commitGesture(result.state);
+    if (result.action === "next") goRef.current(1);
+    else if (result.action === "prev") goRef.current(-1);
+    else if (result.action === "close") closeLightboxRef.current();
   };
 
   const content = (
@@ -409,7 +393,7 @@ export function PhotoLightbox({
 
       <div
         ref={stageRef}
-        className="absolute inset-0 flex items-center justify-center overflow-auto overscroll-contain"
+        className="photo-lightbox-stage absolute inset-0 flex items-center justify-center overflow-hidden overscroll-none"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endPointer}
@@ -417,17 +401,23 @@ export function PhotoLightbox({
       >
         <div
           data-lightbox-photo=""
+          data-lightbox-scale={scale}
+          data-lightbox-offset-x={offset.x}
+          data-lightbox-offset-y={offset.y}
           className="photo-lightbox-frame"
           style={{
             transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
+            cursor: scale > MIN_SCALE ? "grab" : "default",
           }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
+            ref={imageRef}
             src={photo.src}
             alt={photo.label}
             draggable={false}
             className="photo-lightbox-image"
+            onLoad={measure}
           />
           {photo.box ? <ChangeBoxMark box={photo.box} /> : null}
         </div>
