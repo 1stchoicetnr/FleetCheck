@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { AppHeader } from "@/components/app-header";
 import { Card, CardContent } from "@/components/ui/card";
+import { OfficeNavPill, OfficeRefreshButton } from "@/components/office-page-actions";
 import { OfficePinGate } from "@/components/office-pin-gate";
 import { useAuth } from "@/hooks/use-auth";
 import { canReviewCheckout } from "@/lib/fleet-config";
@@ -58,17 +59,11 @@ export default function OfficeStuckChecksPage() {
               without their photos. A check still sitting on a phone that never reached the
               server is not listed here; it shows in that phone&apos;s upload banner.
             </p>
-            <div className="mt-1 flex gap-3">
-              <Link href="/office" className="text-xs font-semibold text-brand-700 underline underline-offset-2">
-                Back to checkout reports
-              </Link>
-              <button
-                type="button"
-                onClick={load}
-                className="text-xs font-semibold text-brand-700 underline underline-offset-2"
-              >
-                Refresh
-              </button>
+            <div className="mt-3 space-y-3">
+              <OfficeRefreshButton onClick={load} label="Refresh" />
+              <nav aria-label="Office pages">
+                <OfficeNavPill href="/office">Back to checkout reports</OfficeNavPill>
+              </nav>
             </div>
           </div>
           {error && <p className="text-sm font-medium text-red-600">{error}</p>}

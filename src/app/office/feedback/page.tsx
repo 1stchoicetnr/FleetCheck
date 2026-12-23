@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { AppHeader } from "@/components/app-header";
 import { Card, CardContent } from "@/components/ui/card";
+import { OfficeNavPill } from "@/components/office-page-actions";
 import { OfficePinGate } from "@/components/office-pin-gate";
 import { useAuth } from "@/hooks/use-auth";
 import { canReviewCheckout } from "@/lib/fleet-config";
@@ -58,12 +58,9 @@ export default function OfficeFeedbackPage() {
             <p className="text-sm text-gray-500">
               {ready ? `${rows.length} saved` : "Loading feedback…"} Bugs, glitches, and ideas from the checkout Feedback button.
             </p>
-            <Link
-              href="/office"
-              className="text-xs font-semibold text-brand-700 underline underline-offset-2"
-            >
-              Back to checkout reports
-            </Link>
+            <nav aria-label="Office pages" className="mt-3">
+              <OfficeNavPill href="/office">Back to checkout reports</OfficeNavPill>
+            </nav>
           </div>
           {error && <p className="text-sm font-medium text-red-600">{error}</p>}
           {ready && rows.length === 0 && !error && (

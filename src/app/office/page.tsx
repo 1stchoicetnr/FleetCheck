@@ -5,12 +5,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AppHeader } from "@/components/app-header";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
+import { OfficeCheckoutNav } from "@/components/office-page-actions";
 import { OfficePinGate } from "@/components/office-pin-gate";
 import { ReviewStatusBadge } from "@/components/review-status-badge";
 import { DeliveryBadge } from "@/components/delivery-badge";
 import { useAuth } from "@/hooks/use-auth";
 import { canReviewCheckout, isOwnerAccount } from "@/lib/fleet-config";
-import { canReviewAccessRequests, settingsSections } from "@/lib/home-menu";
 import { isCheckoutFlagged } from "@/lib/storage";
 import { odometerMismatchNotes } from "@/lib/photo-flags";
 import { qualityOverrideCount } from "@/lib/photo-override";
@@ -214,71 +214,30 @@ function OfficeReportsPage() {
             </p>
           )}
 
-          <div className="flex items-start justify-between gap-3">
-            <div>
+          <div className="space-y-1">
+            <div className="flex items-start justify-between gap-3">
               <h2 className="text-xl font-bold text-gray-900">
                 Checkout reports
               </h2>
-              <p className="text-sm text-gray-500">
-                {listReady
-                  ? `${filtered.length} of ${reportTotal} shown · ${flagCount} flagged · ${stuckCount} stuck`
-                  : "Loading reports…"}
-              </p>
-              <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1">
+              {flagCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => loadOffice(0)}
-                  className="text-xs font-semibold text-brand-700 underline underline-offset-2"
+                  onClick={() => setStatus("flagged")}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-red-100 text-red-800 px-3 py-1.5 text-xs font-semibold"
                 >
-                  Refresh from server
+                  <Flag className="h-3.5 w-3.5" />
+                  Flag queue
                 </button>
-                <Link
-                  href="/vehicles"
-                  className="text-xs font-semibold text-brand-700 underline underline-offset-2"
-                >
-                  Units
-                </Link>
-                <Link
-                  href="/office/stuck"
-                  className="text-xs font-semibold text-brand-700 underline underline-offset-2"
-                >
-                  Stuck checks
-                </Link>
-                <Link
-                  href="/office/feedback"
-                  className="text-xs font-semibold text-brand-700 underline underline-offset-2"
-                >
-                  App feedback
-                </Link>
-                {settingsSections(user).length > 0 && (
-                  <Link
-                    href="/settings"
-                    className="text-xs font-semibold text-brand-700 underline underline-offset-2"
-                  >
-                    Settings
-                  </Link>
-                )}
-                {canReviewAccessRequests(user) && (
-                  <Link
-                    href="/office/people"
-                    className="text-xs font-semibold text-brand-700 underline underline-offset-2"
-                  >
-                    People and invites
-                  </Link>
-                )}
-              </div>
+              )}
             </div>
-            {flagCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setStatus("flagged")}
-                className="inline-flex items-center gap-1.5 rounded-full bg-red-100 text-red-800 px-3 py-1.5 text-xs font-semibold"
-              >
-                <Flag className="h-3.5 w-3.5" />
-                Flag queue
-              </button>
-            )}
+            <p className="text-sm text-gray-500">
+              {listReady
+                ? `${filtered.length} of ${reportTotal} shown · ${flagCount} flagged · ${stuckCount} stuck`
+                : "Loading reports…"}
+            </p>
           </div>
+
+          <OfficeCheckoutNav user={user} onRefresh={() => loadOffice(0)} />
 
           <div className="grid gap-2 sm:grid-cols-3">
             <select
