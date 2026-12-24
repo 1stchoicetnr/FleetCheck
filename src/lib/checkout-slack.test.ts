@@ -95,6 +95,32 @@ test("a missing dispatcher still leaves the line in the message", () => {
   assert.match(text, /\*Dispatcher:\* —/);
 });
 
+test("a Return post is labeled Return and omits an empty dispatcher", () => {
+  const text = checkoutSlackText(
+    {
+      ...report(),
+      type: "check_in",
+      dispatcherName: "  ",
+      inspectionForm: {
+        ...report().inspectionForm!,
+        additionalComments: "Needs a wash",
+      },
+    },
+    { appOrigin: ORIGIN }
+  );
+  assert.match(text, /^\*Return\*/);
+  assert.match(text, /\*Unit #:\* Unit 12 · RAD12/);
+  assert.match(text, /\*Driver:\* Ada Lovelace/);
+  assert.match(text, /\*Odometer:\* 145,900 mi/);
+  assert.match(text, /\*Fuel:\* 3\/4/);
+  assert.match(text, /\*Time:\* Oct 21, 2026, 12:40 PM PT/);
+  assert.match(text, /\*Notes:\* Needs a wash/);
+  assert.doesNotMatch(text, /\*Dispatcher:\*/);
+  assert.doesNotMatch(text, /\*Checkout\*/);
+  assert.doesNotMatch(text, /\*Result:\*/);
+  assert.match(checkoutSlackText(report(), { appOrigin: ORIGIN }), /^\*Checkout\*/);
+});
+
 test("an office PASS overrides the traffic light", () => {
   const text = checkoutSlackText({ ...report(), reviewStatus: "pass" }, { appOrigin: ORIGIN });
   assert.match(text, /\*Result:\* PASS/);

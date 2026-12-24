@@ -40,6 +40,22 @@ test("old-app checks treat insurance as optional and note it", () => {
   assert.deepEqual(legacyMissingNotes(current as never, steps), []);
 });
 
+test("a Return only counts the dash photo as required", () => {
+  const walkaround = [step("odometer_fuel"), step("front"), step("insurance")];
+  const returned = {
+    ...base,
+    type: "check_in" as const,
+    idempotencyKey: "k",
+    photos: [photo("odometer_fuel")],
+  };
+  assert.deepEqual(missingRequiredPhotos(returned as never, photoStepsForClient(returned, walkaround)), []);
+  const checkout = { ...returned, type: "check_out" as const };
+  assert.deepEqual(missingRequiredPhotos(checkout as never, photoStepsForClient(checkout, walkaround)), [
+    "front",
+    "insurance",
+  ]);
+});
+
 test("stuck reason is specific", () => {
   assert.equal(stuckReason(base as never, steps, now), "Old app · never sent");
   assert.equal(stuckReason({ ...base, photos: [] } as never, steps, now), "Old app · 1 photo never uploaded");

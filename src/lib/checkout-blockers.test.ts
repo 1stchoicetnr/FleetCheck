@@ -87,3 +87,14 @@ test("red park skips photos and close-ups, still needs the signature", () => {
   const blockers = checkoutBlockers({ ...base, redPark: true, photos: {}, precheckSlots: ["front"], signed: false });
   assert.deepEqual(blockers.map((b) => b.kind), ["signature"]);
 });
+
+test("a Quick Return can submit with the dash photo and no signature", () => {
+  const blockers = checkoutBlockers({
+    ...base,
+    steps: [{ angle: "odometer_fuel" as PhotoAngle, label: "Odometer & Fuel", required: true }],
+    photos: { odometer_fuel: "dash" },
+    signed: false,
+    skipSignature: true,
+  });
+  assert.deepEqual(blockers, []);
+});

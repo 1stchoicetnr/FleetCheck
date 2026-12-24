@@ -13,6 +13,7 @@ import {
   DISPATCHER_REQUIRED_MESSAGE,
   dispatcherNameError,
   headerFixCreateReadiness,
+  headerFixFieldsForQueuedCheck,
   headerFixValuesError,
   missingCheckoutHeaderFixFields,
   queuedCheckNeedsHeaderFix,
@@ -71,6 +72,31 @@ function failedDraft(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+test("a queued Return with no dispatcher does not ask for a header fix", () => {
+  const item = failedItem({
+    type: "check_in",
+    lastError: undefined,
+    dispatcherName: "",
+  });
+  assert.equal(queuedCheckNeedsHeaderFix(item), false);
+  assert.deepEqual(headerFixFieldsForQueuedCheck(item), []);
+  assert.equal(
+    headerFixCreateReadiness({
+      companyId: item.companyId,
+      vehicleId: item.vehicleId,
+      unitNumber: item.unitNumber,
+      make: item.make,
+      model: item.model,
+      driverName: item.driverName,
+      dispatcherName: "",
+      year: item.year,
+      odometer: item.odometer,
+      type: "check_in",
+    }).ok,
+    true
+  );
+});
 
 test("dispatcher is required before the driver continues", () => {
   assert.equal(dispatcherNameError(""), DISPATCHER_REQUIRED_MESSAGE);

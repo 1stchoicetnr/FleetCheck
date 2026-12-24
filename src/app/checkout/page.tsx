@@ -60,6 +60,7 @@ import {
   saveLastVehicleId,
 } from "@/lib/checkout-prefs";
 import { dispatcherNameError } from "@/lib/checkout-header-fix";
+import { isQuickReturn } from "@/lib/quick-return";
 import { odometerStartError, parseOdometerInput } from "@/lib/odometer-input";
 import { assessMileage, mileageOverrideAllowed, roleMayCorrectOdometer } from "@/lib/odometer-range";
 import { driverUnitWithPlate } from "@/lib/driver-unit";
@@ -119,7 +120,9 @@ function CheckoutStartPage() {
   const [driverName, setDriverName] = useState("");
   const [dispatcherName, setDispatcherName] = useState("");
   const [fuelGauge, setFuelGauge] = useState<FuelLevel | "">("");
+  const [returnNotes, setReturnNotes] = useState("");
   const [cloverSerial, setCloverSerial] = useState("");
+  const returning = isQuickReturn(type);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
   const [powertrainOverride, setPowertrainOverride] = useState<Powertrain | "">("");
@@ -194,6 +197,7 @@ function CheckoutStartPage() {
       setModel(draft.model);
       setDispatcherName(draft.dispatcherName.trim() || getLastDispatcherName());
       setFuelGauge(draft.inspectionForm?.fuelGauge || "");
+      setReturnNotes(draft.inspectionForm?.additionalComments ?? "");
       setCloverSerial(draft.inspectionForm?.cloverSerial ?? "");
       draftVehicleId.current = draft.vehicleId;
       if (nextVehicleId !== draft.vehicleId) {
@@ -368,17 +372,17 @@ function CheckoutStartPage() {
     const parsedOdometer = parseOdometerInput(odometer);
     const fieldErrors: string[] = [];
     if (!parsedOdometer.ok) fieldErrors.push("odometer");
-    if (dispatcherNameError(dispatcherName)) fieldErrors.push("dispatcherName");
+    if (!returning && dispatcherNameError(dispatcherName)) fieldErrors.push("dispatcherName");
     if (isGenericDriverName(user.name)) fieldErrors.push("driverName");
     if (inferredPowertrain !== "ev" && !fuelGauge) fieldErrors.push("fuelGauge");
-    if (!year.trim() || !make.trim() || !model.trim()) {
+    if ((!returning || addingUnit) && (!year.trim() || !make.trim() || !model.trim())) {
       fieldErrors.push("year", "make", "model");
     }
     if (addingUnit && allowDriverAdd && !newPlate.trim()) fieldErrors.push("newPlate");
     if (!addingUnit && !vehicleId) fieldErrors.push("vehicleId");
     if (fieldErrors.length || !parsedOdometer.ok) {
       setShowErrors(true);
-      setError(dispatcherNameError(dispatcherName) || "Fill the highlighted fields.");
+      setError((!returning && dispatcherNameError(dispatcherName)) || "Fill the highlighted fields.");
       return;
     }
     if (mileageBlocked && mileageVerdict?.message) {
@@ -489,6 +493,7 @@ function CheckoutStartPage() {
             ? { cloverSerial: cloverSerial.trim() }
             : {}),
           fuelGauge: inferredPowertrain === "ev" ? "" : fuelGauge,
+          additionalComments: returning ? returnNotes.trim() : carried.inspectionForm?.additionalComments,
           inspectedAt: new Date().toISOString(),
         },
         powertrain
@@ -505,7 +510,7 @@ function CheckoutStartPage() {
         type,
         driverId: user.id,
         driverName: user.name.trim(),
-        dispatcherName: dispatcherName.trim(),
+        dispatcherName: returning ? "" : dispatcherName.trim(),
         odometer: String(parsedOdometer.miles),
         year: year.trim(),
         make: make.trim(),
@@ -524,7 +529,7 @@ function CheckoutStartPage() {
         updatedAt: new Date().toISOString(),
       });
       saveLastVehicleId(companyId, vehicle.id);
-      saveLastDispatcherName(dispatcherName.trim());
+      if (!returning) saveLastDispatcherName(dispatcherName.trim());
       const resumeReview =
         Boolean(editingDraftId) && choice.id === editingDraftId && choice.reuseContent;
       router.push(resumeReview ? `/checkout/${choice.id}?phase=review` : `/checkout/${choice.id}`);
@@ -578,11 +583,12 @@ function CheckoutStartPage() {
             <ClipboardCheck className="h-7 w-7" />
           </div>
           <h2 className="text-xl font-bold text-ink">
-            Start a vehicle checkout
+            {returning ? "Quick Return" : "Start a vehicle checkout"}
           </h2>
           <p className="text-sm text-gray-600">
-            Precheck first (about a minute). If the vehicle is OK to drive, continue
-            to the photo walkaround. A red precheck parks the vehicle for Office.
+            {returning
+              ? "Log the closing mileage and one dash photo. Notes and extra photos are optional."
+              : "Precheck first (about a minute). If the vehicle is OK to drive, continue to the photo walkaround. A red precheck parks the vehicle for Office."}
           </p>
         </div>
 
@@ -605,14 +611,42 @@ function CheckoutStartPage() {
         <Card>
           <CardContent className="py-5">
             <form onSubmit={handleStart} className="space-y-4">
+              <div>
+                <p className="block text-base font-semibold text-gray-900 mb-1.5">
+                  Handoff type
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ["check_out", "Check out"],
+                      ["check_in", "Return"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setType(value)}
+                      className={`min-h-[52px] rounded-xl border-2 font-semibold ${
+                        type === value
+                          ? "border-brand-600 bg-brand-50 text-brand-800"
+                          : "border-gray-200 bg-white text-gray-700"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">
                 <p>
                   <span className="font-semibold">Date:</span> {inspectionDate}
                 </p>
                 <p className="text-xs text-gray-500 mt-1">
-                  {cloverEnabled(companySettings, companyId)
-                    ? "Same header as the paper form — date, name, vehicle, optional Clover serial (last digits), odometer start."
-                    : "Same header as the paper form — date, name, vehicle, and odometer start."}
+                  {returning
+                    ? "Unit, driver, closing odometer, fuel, and one dash photo."
+                    : cloverEnabled(companySettings, companyId)
+                      ? "Same header as the paper form — date, name, vehicle, optional Clover serial (last digits), odometer start."
+                      : "Same header as the paper form — date, name, vehicle, and odometer start."}
                 </p>
               </div>
               <div>
@@ -765,6 +799,7 @@ function CheckoutStartPage() {
                 </div>
               )}
 
+              {(!returning || addingUnit) && (
               <div className="grid grid-cols-3 gap-2">
                 <Input
                   label="Year"
@@ -786,10 +821,11 @@ function CheckoutStartPage() {
                   onChange={(e) => setModel(e.target.value)}
                 />
               </div>
+              )}
 
               <Input
                 id="odometer-start"
-                label="Odometer start"
+                label={returning ? "Closing Odometer" : "Odometer start"}
                 type="text"
                 inputMode="numeric"
                 autoComplete="off"
@@ -870,7 +906,7 @@ function CheckoutStartPage() {
                   )}
                 </div>
               )}
-              {cloverEnabled(companySettings, companyId) ? (
+              {!returning && cloverEnabled(companySettings, companyId) ? (
               <Input
                 label={`${CLOVER_SERIAL_LABEL} (optional)`}
                 value={cloverSerial}
@@ -917,7 +953,7 @@ function CheckoutStartPage() {
                   </div>
                 )}
               </div>
-              {!addingUnit && (
+              {!returning && !addingUnit && (
                 <div>
                   <p className="block text-base font-semibold text-gray-900 mb-1.5">
                     Powertrain
@@ -945,6 +981,7 @@ function CheckoutStartPage() {
                   </div>
                 </div>
               )}
+              {!returning && (
               <div className="rounded-xl border border-gray-200 px-4 py-3 text-sm">
                 <p className="font-semibold text-gray-900">
                   {inferredPowertrain === "ev" ? "EV unit" : "Gas unit"}
@@ -955,6 +992,8 @@ function CheckoutStartPage() {
                     : "Oil and Fuel level are required on Precheck."}
                 </p>
               </div>
+              )}
+              {!returning && (
               <Input
                 label="Dispatcher"
                 value={dispatcherName}
@@ -962,33 +1001,22 @@ function CheckoutStartPage() {
                 placeholder="Who sent this unit out?"
                 error={showErrors ? dispatcherNameError(dispatcherName) : undefined}
               />
-
-              <div>
-                <p className="block text-base font-semibold text-gray-900 mb-1.5">
-                  Handoff type
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      ["check_out", "Check out"],
-                      ["check_in", "Check in"],
-                    ] as const
-                  ).map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={() => setType(value)}
-                      className={`min-h-[52px] rounded-xl border-2 font-semibold ${
-                        type === value
-                          ? "border-brand-600 bg-brand-50 text-brand-800"
-                          : "border-gray-200 bg-white text-gray-700"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
+              )}
+              {returning && (
+                <div>
+                  <label className="block text-base font-semibold text-gray-900 mb-1.5" htmlFor="return-notes">
+                    Notes (optional)
+                  </label>
+                  <textarea
+                    id="return-notes"
+                    value={returnNotes}
+                    onChange={(e) => setReturnNotes(e.target.value)}
+                    rows={3}
+                    className="w-full rounded-xl border-2 border-gray-300 px-4 py-3 text-base"
+                    placeholder="Anything Office should know"
+                  />
                 </div>
-              </div>
+              )}
 
               {(error || loadError) && (
                 <p className="text-sm text-red-600 font-medium">
@@ -1002,7 +1030,7 @@ function CheckoutStartPage() {
                 className="w-full"
                 disabled={starting || mileageBlocked || (!addingUnit && !vehicleId) || blockedOutOfService}
               >
-                {starting ? "Starting…" : "Continue to Precheck"}
+                {starting ? "Starting…" : returning ? "Continue to dash photo" : "Continue to Precheck"}
               </Button>
             </form>
           </CardContent>

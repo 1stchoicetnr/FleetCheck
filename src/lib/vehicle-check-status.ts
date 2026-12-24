@@ -37,6 +37,6 @@ export function getLastCheck(
 }
 
 export function formatLastCheckLine(info: LastCheckInfo): string {
-  const action = info.checkType === "check_in" ? "check in" : "check out";
+  const action = info.checkType === "check_in" ? "return" : "check out";
   return `Last ${action} by ${info.driverName} · ${formatCheckoutTime(info.lastCheckAt)}`;
 }
