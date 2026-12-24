@@ -8,6 +8,7 @@ import { CHECKOUT_ACCOUNT_MESSAGE } from "@/lib/checkout-account";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GuidedPhotoCapture, type KnownDamagePrompt } from "@/components/guided-photo-capture";
+import { PhotoCapture } from "@/components/photo-capture";
 import { onFileDamage, reportedDamagePrompts } from "@/lib/on-file-damage";
 import { assessMileage, mileageOverrideAllowed, odometerNearEnough, referencePhotoForUnit, roleMayCorrectOdometer } from "@/lib/odometer-range";
 import { isUnitStickerAngle, judgeUnitSticker, unitStickerMismatchMessage } from "@/lib/unit-sticker";
@@ -78,6 +79,14 @@ import {
   validateInspectionForm,
 } from "@/lib/inspection-form";
 import { formatCheckoutTime } from "@/lib/checkout-slack";
+import {
+  checkoutTypeLabel,
+  dispatcherRequiredFor,
+  isQuickReturn,
+  photoStepsForCheck,
+  quickReturnFuelError,
+  signatureRequiredFor,
+} from "@/lib/quick-return";
 import { compressImage, formatDateOnly } from "@/lib/utils";
 import { PHOTO_EXAMPLE_PATHS } from "@/lib/photo-examples";
 import { InspectionFormFields } from "@/components/inspection-form-fields";
@@ -270,7 +279,7 @@ function CheckoutCapturePage() {
       });
       const queued = (await listCheckoutOutbox().catch(() => [])).find((item) => item.draftId === d.id);
       if (queued && searchParams.get("focus") !== "odometer") {
-        const fields = headerFixFieldsForQueuedCheck(queued);
+        const fields = headerFixFieldsForQueuedCheck({ ...queued, type: queued.type ?? d.type });
         if (fields.length > 0) {
           setHeaderFixFields(fields);
           setHeaderFixValues({
@@ -288,8 +297,9 @@ function CheckoutCapturePage() {
           );
         }
       } else if (
-        searchParams.get("fix") === "header" ||
-        (d.signedAt && dispatcherNameError(d.dispatcherName))
+        dispatcherRequiredFor(d.type) &&
+        (searchParams.get("fix") === "header" ||
+          (d.signedAt && dispatcherNameError(d.dispatcherName)))
       ) {
         setHeaderFixFields(["dispatcherName"]);
         if (d.signedAt) {
@@ -310,7 +320,11 @@ function CheckoutCapturePage() {
         includeClover: cloverEnabled(null, d.companyId),
       }).ok;
       const resumeReview = searchParams.get("phase") === "review" && formOk;
-      setPhase(resumeReview ? "review" : formOk && !isPrecheckRed(form) ? "photos" : "inspect");
+      if (isQuickReturn(d.type)) {
+        setPhase(resumeReview ? "review" : "photos");
+      } else {
+        setPhase(resumeReview ? "review" : formOk && !isPrecheckRed(form) ? "photos" : "inspect");
+      }
       const applyUnit = (found: SharedVehicle | null, companies: Company[]) => {
         setVehicle(found);
         if (found?.archivedAt) {
@@ -376,16 +390,20 @@ function CheckoutCapturePage() {
   }, [draft, draftId, photos, photoFlags, inspectionForm, signatureDataUrl, signedAt, vehicle, company]);
 
   useEffect(() => {
-    if (isPrecheckRed(inspectionForm)) setPhase("inspect");
-  }, [inspectionForm]);
+    if (!isQuickReturn(draft?.type) && isPrecheckRed(inspectionForm)) setPhase("inspect");
+  }, [inspectionForm, draft?.type]);
 
   useEffect(() => {
     void fetchCompanySettings().then(setCompanySettings).catch(() => {});
   }, []);
 
-  const steps = photoStepsForCompany(
-    companySettings ?? publicCompanySettings(null),
-    draft?.companyId || company?.id
+  const returning = isQuickReturn(draft?.type);
+  const steps = photoStepsForCheck(
+    draft?.type,
+    photoStepsForCompany(
+      companySettings ?? publicCompanySettings(null),
+      draft?.companyId || company?.id
+    )
   );
   const required = steps.filter((s) => s.required);
   const allFilled = required.every((s) => photos[s.angle]);
@@ -396,12 +414,15 @@ function CheckoutCapturePage() {
   );
   const usesClover = cloverEnabled(companySettings, draft?.companyId);
   const inspectionOptions = { includeClover: usesClover };
-  const inspectionValid = validateInspectionForm(
-    inspectionForm,
-    powertrain,
-    inspectionOptions
-  );
-  const redPark = isPrecheckRed(inspectionValid.ok ? inspectionValid.form : inspectionForm);
+  const inspectionValid = returning
+    ? (() => {
+        const fuelError = quickReturnFuelError(inspectionForm, powertrain);
+        return fuelError
+          ? { ok: false as const, error: fuelError, missing: ["fuelGauge" as const], form: inspectionForm }
+          : { ok: true as const, error: "", missing: [] as never[], form: inspectionForm };
+      })()
+    : validateInspectionForm(inspectionForm, powertrain, inspectionOptions);
+  const redPark = !returning && isPrecheckRed(inspectionValid.ok ? inspectionValid.form : inspectionForm);
   const photosNeeded = !redPark;
   // Damage needs its car-diagram tap and close-up before the photos count as done.
   const precheckSlots = precheckDamageSlots(inspectionForm);
@@ -430,6 +451,7 @@ function CheckoutCapturePage() {
     photosReady,
     signed: Boolean(signatureDataUrl),
     unitHold,
+    skipSignature: returning,
   });
   const canSubmit = blockers.length === 0;
 
@@ -495,12 +517,12 @@ function CheckoutCapturePage() {
       setSubmitError("Your signed-in name can't be a placeholder like Driver. Ask Office for a real name.");
       return;
     }
-    if (!signatureDataUrl) {
+    if (signatureRequiredFor(draft.type) && !signatureDataUrl) {
       setSubmitError("Sign the report before submitting.");
       return;
     }
     const dispatcher = (dispatcherOverrideRef.current ?? draft.dispatcherName).trim();
-    if (!dispatcher) {
+    if (dispatcherRequiredFor(draft.type) && !dispatcher) {
       setHeaderFixFields(["dispatcherName"]);
       setSubmitError(DISPATCHER_REQUIRED_MESSAGE);
       setSavedOnPhone(true);
@@ -509,14 +531,16 @@ function CheckoutCapturePage() {
     if (!inspectionValid.ok) {
       setSubmitError(inspectionValid.error);
       setShowPrecheckErrors(true);
-      setPhase("inspect");
+      setPhase(isQuickReturn(draft.type) ? "photos" : "inspect");
       return;
     }
     if (isPrecheckRed(inspectionValid.form) === false) {
       const missing = required.filter((s) => !photos[s.angle]);
       if (missing.length && !canSkipPhotosForTesting() && !photosReady) {
         setSubmitError(
-          `Finish the photo walkaround (${required.length - missing.length}/${required.length}).`
+          isQuickReturn(draft.type)
+            ? "Take the dash photo showing mileage and fuel."
+            : `Finish the photo walkaround (${required.length - missing.length}/${required.length}).`
         );
         setPhase("photos");
         return;
@@ -579,7 +603,7 @@ function CheckoutCapturePage() {
           ...inspectionValid.form,
           inspectedAt: capturedAt,
         },
-        signatureDataUrl,
+        signatureDataUrl: signatureDataUrl || undefined,
         signedAt: signedAt || capturedAt,
         photos,
         photoFlags,
@@ -612,6 +636,7 @@ function CheckoutCapturePage() {
             model: draft.model,
             year: draft.year,
             unitNumber: draft.unitNumber,
+            type: draft.type,
           });
           if (fields.length > 0) setHeaderFixFields(fields);
         }
@@ -848,7 +873,7 @@ function CheckoutCapturePage() {
     return (
       <div className="min-h-screen bg-gray-50">
         <AppHeader
-          title={completed.type === "check_in" ? "Check-in complete" : "Checkout complete"}
+          title={completed.type === "check_in" ? "Return complete" : "Checkout complete"}
           backHref="/dashboard"
         />
         <div className="max-w-lg mx-auto px-4 py-12 text-center space-y-5">
@@ -961,7 +986,7 @@ function CheckoutCapturePage() {
       }`}
     >
       <AppHeader
-        title={`${draft.type === "check_out" ? "Check out" : "Check in"} · ${driverUnitWithPlate(vehicle.unitNumber, vehicle.plate)}`}
+        title={`${checkoutTypeLabel(draft.type)} · ${driverUnitWithPlate(vehicle.unitNumber, vehicle.plate)}`}
         backHref="/checkout"
       />
       {!user && <CheckoutAccountBanner />}
@@ -997,9 +1022,9 @@ function CheckoutCapturePage() {
             <p className="text-sm text-gray-700">
               Enter the whole mileage from the dash. This sends the same check again and does not create a second report.
             </p>
-            <Input
+              <Input
               id="odometer-fix-input"
-              label="Odometer start"
+              label={returning ? "Closing Odometer" : "Odometer start"}
               type="text"
               inputMode="numeric"
               autoComplete="off"
@@ -1056,6 +1081,7 @@ function CheckoutCapturePage() {
           </section>
         )}
 
+        {!returning && (
         <div className="checkout-phase-tabs flex gap-2">
           <Button
             type="button"
@@ -1094,6 +1120,7 @@ function CheckoutCapturePage() {
             3. Review
           </Button>
         </div>
+        )}
 
         {phase === "review" ? (
           <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-4">
@@ -1119,7 +1146,7 @@ function CheckoutCapturePage() {
               <p>{company?.name ?? "Company"} · {driverUnitWithPlate(vehicle.unitNumber, vehicle.plate)}</p>
               <p>{draft.year} {draft.make} {draft.model} · {odometerLabel(draft.odometer)}</p>
               <p>
-                {draft.type === "check_in" ? "Check in" : "Check out"} · {draft.driverName || user?.name || "Driver"}
+                {checkoutTypeLabel(draft.type)} · {draft.driverName || user?.name || "Driver"}
                 {draft.dispatcherName.trim() ? ` · Dispatcher ${draft.dispatcherName}` : ""}
               </p>
               <p>
@@ -1127,6 +1154,7 @@ function CheckoutCapturePage() {
                 {usesClover && cloverSerialOf(inspectionForm) ? ` · ${CLOVER_SERIAL_LABEL} ${cloverSerialOf(inspectionForm)}` : ""}
               </p>
             </section>
+            {!returning && (
             <section className="space-y-2">
               <div className="flex items-center justify-between">
                 <h4 className="font-semibold text-sm">Precheck, tread, damage, flags</h4>
@@ -1141,6 +1169,7 @@ function CheckoutCapturePage() {
                 hideResult
               />
             </section>
+            )}
             {photosNeeded && (
               <section className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -1169,6 +1198,7 @@ function CheckoutCapturePage() {
                 </div>
               </section>
             )}
+            {!returning && (
             <section className="space-y-2">
               <div className="flex items-center justify-between">
                 <h4 className="font-semibold text-sm">Signature</h4>
@@ -1187,6 +1217,7 @@ function CheckoutCapturePage() {
                 <p className="text-sm text-red-600">Signature is missing.</p>
               )}
             </section>
+            )}
             {submitting && (
               <div>
                 <div className="flex justify-between text-sm text-gray-700 mb-1">
@@ -1207,7 +1238,7 @@ function CheckoutCapturePage() {
                 : !canSubmit
                   ? blockerButtonLabel(blockers)
                   : draft.type === "check_in"
-                    ? "Submit check-in"
+                    ? "Submit Return"
                     : "Submit checkout"}
             </Button>
           </div>
@@ -1372,10 +1403,14 @@ function CheckoutCapturePage() {
               },
             }));
           }}
-          steps={steps}
+          steps={returning ? steps.filter((step) => step.required) : steps}
           testingBrowseMode={canSkipPhotosForTesting()}
-          testingFinishLabel="Finish preview → Sign"
-          allCompleteMessage="All photos accepted — sign below, then submit."
+          testingFinishLabel={returning ? "Finish preview → Submit" : "Finish preview → Sign"}
+          allCompleteMessage={
+            returning
+              ? "Dash photo accepted — add optional extras or notes, then submit."
+              : "All photos accepted — sign below, then submit."
+          }
           onAccept={(angle, url) => {
             setPhotos((prev) => ({ ...prev, [angle]: url }));
             if (!isUnitStickerAngle(angle)) return;
@@ -1515,7 +1550,52 @@ function CheckoutCapturePage() {
           </Button>
         )}
 
-        {photosFilled && (
+        {returning && photosFilled && (
+          <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-4">
+            <div>
+              <h3 className="text-base font-bold text-gray-900">Notes (optional)</h3>
+              <textarea
+                value={inspectionForm.additionalComments ?? ""}
+                onChange={(e) =>
+                  setInspectionForm((prev) => ({ ...prev, additionalComments: e.target.value }))
+                }
+                rows={3}
+                className="mt-2 w-full rounded-xl border-2 border-gray-300 px-4 py-3 text-base"
+                placeholder="Anything Office should know"
+              />
+            </div>
+            <div className="space-y-3">
+              <h3 className="text-base font-bold text-gray-900">Extra photos (optional)</h3>
+              <p className="text-sm text-gray-600">
+                Add a photo if you want to note something. The full walkaround is not required.
+              </p>
+              {steps
+                .filter((step) => !step.required && photos[step.angle])
+                .map((step) => (
+                  <PhotoCapture
+                    key={step.angle}
+                    label={step.label}
+                    hint="Optional"
+                    value={photos[step.angle]}
+                    onCapture={(url) => setPhotos((prev) => ({ ...prev, [step.angle]: url }))}
+                  />
+                ))}
+              {(() => {
+                const nextExtra = steps.find((step) => !step.required && !photos[step.angle]);
+                if (!nextExtra) return null;
+                return (
+                  <PhotoCapture
+                    label="Add extra photo"
+                    hint="Optional"
+                    onCapture={(url) => setPhotos((prev) => ({ ...prev, [nextExtra.angle]: url }))}
+                  />
+                );
+              })()}
+            </div>
+          </div>
+        )}
+
+        {!returning && photosFilled && (
           <div data-signature-pad className="checkout-photos-signature bg-white rounded-2xl border border-gray-200 p-4 space-y-3">
             <div>
               <h3 className="text-base font-bold text-gray-900">
@@ -1549,14 +1629,20 @@ function CheckoutCapturePage() {
           <Button
             size="xl"
             className="w-full photo-step-submit-btn"
-            onClick={() => setPhase("review")}
+            onClick={() => (returning ? void handleSubmit() : setPhase("review"))}
             disabled={submitting || !canSubmit}
           >
-            {redPark && inspectionValid.ok
-              ? "Park it — go back to Precheck to sign"
-              : canSubmit
-                ? "Review report"
-                : blockerButtonLabel(blockers)}
+            {returning
+              ? submitting
+                ? uploadProgress || "Submitting…"
+                : canSubmit
+                  ? "Submit Return"
+                  : blockerButtonLabel(blockers)
+              : redPark && inspectionValid.ok
+                ? "Park it — go back to Precheck to sign"
+                : canSubmit
+                  ? "Review report"
+                  : blockerButtonLabel(blockers)}
           </Button>
         </div>
           </>

@@ -183,7 +183,7 @@ export default function AlertsPage() {
     { key: "repeat_problem", label: "Repeat" },
     { key: "photo_check", label: "Photo check" },
     { key: "known_issue_updated", label: "Known Issue" },
-    { key: "check_events", label: "Check In/Out" },
+    { key: "check_events", label: "Return/Out" },
   ];
 
   return (
@@ -280,7 +280,7 @@ export default function AlertsPage() {
 
         {!showCheckEvents && filter === "all" && (
           <p className="text-xs text-gray-400">
-            Check-in/out alerts are hidden. Enable them in Settings.
+            Return/out alerts are hidden. Enable them in Settings.
           </p>
         )}
 

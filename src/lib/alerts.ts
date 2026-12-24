@@ -284,7 +284,7 @@ export async function dispatchAlertsFromCheck(
   if (check.type === "check_in") {
     await dispatchAlert({
       type: "check_in_completed",
-      message: "Check-in completed",
+      message: "Return completed",
       vehicle,
       fleetType,
       actorName,

@@ -1,4 +1,5 @@
 import { missingCheckoutFieldLabels, missingCheckoutFieldsError } from "./checkout-missing";
+import { dispatcherRequiredFor } from "./quick-return";
 
 /** Shown when the driver tries to continue without a dispatcher. */
 export const DISPATCHER_REQUIRED_MESSAGE =
@@ -98,20 +99,30 @@ function currentValue(
  */
 export function missingCheckoutHeaderFixFields(
   message: string | undefined,
-  current: HeaderFixValues = {}
+  current: HeaderFixValues = {},
+  type?: unknown
 ): HeaderFixField[] {
+  const dispatcherNeeded = dispatcherRequiredFor(type);
   const named = new Set(
     labelsFromMessage(message)
       .map((label) => LABEL_TO_FIELD[label])
       .filter((field): field is HeaderFixField => Boolean(field))
+      .filter((field) => dispatcherNeeded || field !== "dispatcherName")
   );
-  const blanks = FIELD_ORDER.filter((field) => !currentValue(field, current));
+  const blanks = FIELD_ORDER.filter((field) => {
+    if (field === "dispatcherName" && !dispatcherNeeded) return false;
+    return !currentValue(field, current);
+  });
   if (named.size > 0) {
     return FIELD_ORDER.filter((field) => named.has(field) || blanks.includes(field));
   }
   // A queued check with no dispatcher still needs the box, even if the stored
   // error is an older generic refusal.
-  if (blanks.includes("dispatcherName") && /missing required|dispatcher/i.test(message ?? "")) {
+  if (
+    dispatcherNeeded &&
+    blanks.includes("dispatcherName") &&
+    /missing required|dispatcher/i.test(message ?? "")
+  ) {
     return ["dispatcherName", ...blanks.filter((field) => field !== "dispatcherName")];
   }
   if (blanks.includes("dispatcherName") && !(message ?? "").trim()) {
@@ -128,10 +139,11 @@ export function headerFixFieldsForQueuedCheck(item: {
   model?: string;
   year?: string | number;
   unitNumber?: string;
+  type?: unknown;
 }): HeaderFixField[] {
-  const fields = missingCheckoutHeaderFixFields(item.lastError, item);
+  const fields = missingCheckoutHeaderFixFields(item.lastError, item, item.type);
   if (fields.length > 0) return fields;
-  if (!(item.dispatcherName ?? "").trim()) return ["dispatcherName"];
+  if (dispatcherRequiredFor(item.type) && !(item.dispatcherName ?? "").trim()) return ["dispatcherName"];
   return [];
 }
 
@@ -143,6 +155,7 @@ export function queuedCheckNeedsHeaderFix(item: {
   model?: string;
   year?: string | number;
   unitNumber?: string;
+  type?: unknown;
 }): boolean {
   return headerFixFieldsForQueuedCheck(item).length > 0;
 }
@@ -246,6 +259,7 @@ export function headerFixCreateReadiness(item: {
   dispatcherName?: unknown;
   year?: unknown;
   odometer?: unknown;
+  type?: unknown;
 }): { ok: true } | { ok: false; missing: string[]; error: string } {
   const missing = missingCheckoutFieldLabels(item);
   if (missing.length === 0) return { ok: true };

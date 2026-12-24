@@ -448,7 +448,7 @@ export const ALERT_TYPE_LABELS: Record<AlertEventType, string> = {
   status_needs_work: "Needs Work",
   status_out_of_service: "Out of Service",
   known_issue_updated: "Known Issue",
-  check_in_completed: "Check In",
+  check_in_completed: "Return",
   check_out_completed: "Check Out",
   photo_check: "Found by photo check",
   wrong_unit: "Needs review",

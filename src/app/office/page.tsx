@@ -328,7 +328,7 @@ function OfficeReportsPage() {
                             {company?.name ?? "Company"} ·{" "}
                             {report.type === "check_out"
                               ? "Check out"
-                              : "Check in"}
+                              : "Return"}
                           </p>
                         </div>
                         <div className="flex flex-col items-end gap-1">
@@ -366,7 +366,8 @@ function OfficeReportsPage() {
                         </div>
                       </div>
                       <p className="text-sm text-gray-600">
-                        {report.driverName} · Disp. {report.dispatcherName} ·{" "}
+                        {report.driverName}
+                        {report.dispatcherName.trim() ? ` · Disp. ${report.dispatcherName}` : ""} ·{" "}
                         {formatMileage(report.odometer)}
                       </p>
                       {report.inspectionForm && (

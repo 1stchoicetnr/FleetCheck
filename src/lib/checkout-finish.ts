@@ -16,7 +16,7 @@ export type FinishDecision =
 export function finishDecision(
   report: Pick<
     CheckoutReport,
-    "idempotencyKey" | "createdAt" | "photos" | "inspectionForm" | "sentAt" | "archivedAt"
+    "idempotencyKey" | "createdAt" | "photos" | "inspectionForm" | "sentAt" | "archivedAt" | "type"
   >,
   companySteps: PhotoStep[]
 ): FinishDecision {

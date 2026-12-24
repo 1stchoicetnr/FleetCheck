@@ -130,9 +130,12 @@ export async function POST(req: NextRequest) {
       );
       return NextResponse.json({ error: odometerError }, { status: 400 });
     }
-    const fields = readCheckoutCreateFields(body);
+    const fields = readCheckoutCreateFields({ ...body, type: body.type === "check_in" ? "check_in" : "check_out" });
     if (!fields) {
-      const missing = missingCheckoutFieldLabels(body);
+      const missing = missingCheckoutFieldLabels({
+        ...body,
+        type: body.type === "check_in" ? "check_in" : "check_out",
+      });
       const error = missingCheckoutFieldsError(missing);
       console.log(
         `[api-4xx] status=400 route=create report=key:${body.idempotencyKey ?? "none"} user=${auth.userId} error="${error}"`

@@ -5,6 +5,7 @@ import type { CheckoutReport, FuelLevel, PhotoStep } from "./types";
 import { missingRequiredPhotos } from "./checkout-completion";
 import { qualityOverrideSlackLine } from "./photo-override";
 import { photoStepsForClient } from "./legacy-checkout";
+import { isQuickReturn, returnNotes } from "./quick-return";
 import { FUEL_LEVEL_LABELS } from "./types";
 import { formatMileage, formatUnitLabel } from "./utils";
 
@@ -216,27 +217,44 @@ export function checkoutSlackText(
   const dispatcher = report.dispatcherName.trim() || "—";
   const links = checkoutReportLinks(report.id, options?.appOrigin);
   const late = latePostSlackLine(report, options?.postedAt);
-  const head = [
-    "*Checkout*",
-    ...(late ? [late] : []),
-    `*Unit #:* ${unit}`,
-    `*Driver:* ${report.driverName.trim() || "—"}`,
-    `*Dispatcher:* ${dispatcher}`,
-    `*Odometer:* ${formatMileage(report.odometer)}`,
-    `*Fuel:* ${fuelGaugeLabel(report.inspectionForm)}`,
-    `*Result:* ${checkoutResultLabel(report)}`,
-    ...[
-      missingPhotosSlackLine(sentMissingPhotoCount(report, options?.photoSteps)),
-      qualityOverrideSlackLine(report.photos),
-    ].filter(
-      (line): line is string => Boolean(line)
-    ),
-    `*Time:* ${formatCheckoutTime(report.completedAt)}`,
-    ...odometerMismatchNotes(report.photos).map((note) => `*Odometer mismatch:* ${note}`),
-    ...checkIssueLines(report.inspectionForm).map((line) => `*Check issue:* ${line}`),
-  ];
+  const notes = returnNotes(report.inspectionForm);
+  const returning = isQuickReturn(report.type);
+  const head = returning
+    ? [
+        "*Return*",
+        ...(late ? [late] : []),
+        `*Unit #:* ${unit}`,
+        `*Driver:* ${report.driverName.trim() || "—"}`,
+        ...(report.dispatcherName.trim() ? [`*Dispatcher:* ${report.dispatcherName.trim()}`] : []),
+        `*Odometer:* ${formatMileage(report.odometer)}`,
+        `*Fuel:* ${fuelGaugeLabel(report.inspectionForm)}`,
+        ...[
+          missingPhotosSlackLine(sentMissingPhotoCount(report, options?.photoSteps)),
+          qualityOverrideSlackLine(report.photos),
+        ].filter((line): line is string => Boolean(line)),
+        `*Time:* ${formatCheckoutTime(report.completedAt)}`,
+        ...(notes ? [`*Notes:* ${notes}`] : []),
+        ...odometerMismatchNotes(report.photos).map((note) => `*Odometer mismatch:* ${note}`),
+      ]
+    : [
+        "*Checkout*",
+        ...(late ? [late] : []),
+        `*Unit #:* ${unit}`,
+        `*Driver:* ${report.driverName.trim() || "—"}`,
+        `*Dispatcher:* ${dispatcher}`,
+        `*Odometer:* ${formatMileage(report.odometer)}`,
+        `*Fuel:* ${fuelGaugeLabel(report.inspectionForm)}`,
+        `*Result:* ${checkoutResultLabel(report)}`,
+        ...[
+          missingPhotosSlackLine(sentMissingPhotoCount(report, options?.photoSteps)),
+          qualityOverrideSlackLine(report.photos),
+        ].filter((line): line is string => Boolean(line)),
+        `*Time:* ${formatCheckoutTime(report.completedAt)}`,
+        ...odometerMismatchNotes(report.photos).map((note) => `*Odometer mismatch:* ${note}`),
+        ...checkIssueLines(report.inspectionForm).map((line) => `*Check issue:* ${line}`),
+      ];
   const tail = `*PDF:* ${links.pdf}\n*Photos:* ${links.photos}`;
-  return fitCheckoutSlack(head, checkoutDamageLines(report), tail);
+  return fitCheckoutSlack(head, returning ? [] : checkoutDamageLines(report), tail);
 }
 
 /** One webhook post. Throws on HTTP errors, rate limits, and timeouts. */
