@@ -38,6 +38,7 @@ import {
   type HeaderFixValues,
 } from "./checkout-header-fix";
 import { saveLastDispatcherName } from "./checkout-prefs";
+import { dispatcherRequiredFor } from "./quick-return";
 import type { CheckoutReport, CheckoutType, PhotoAngle, PhotoFlagState } from "./types";
 import type { CheckoutInspectionForm } from "./inspection-form";
 import { registerCheckoutBackgroundSync } from "./checkout-flush";
@@ -138,9 +139,17 @@ export async function fixQueuedCheckoutHeader(
       model: draft?.model,
       year: draft?.year,
       unitNumber: draft?.unitNumber,
+      type: draft?.type,
     }
   );
-  const problem = headerFixValuesError(fields.length ? fields : ["dispatcherName"], {
+  const fallbackFields =
+    fields.length > 0
+      ? fields
+      : dispatcherRequiredFor(item?.type ?? draft?.type)
+        ? (["dispatcherName"] as const)
+        : [];
+  if (fallbackFields.length === 0) return {};
+  const problem = headerFixValuesError([...fallbackFields], {
     dispatcherName: values.dispatcherName ?? item?.dispatcherName ?? draft?.dispatcherName,
     make: values.make ?? item?.make ?? draft?.make,
     model: values.model ?? item?.model ?? draft?.model,

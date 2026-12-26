@@ -32,7 +32,7 @@ export function KnownIssueConsentScreen({
               {vehicle.plate} — {vehicle.year} {vehicle.make} {vehicle.model}
             </p>
             <p className="text-xs text-amber-800 mt-2 uppercase tracking-wide font-semibold">
-              {checkType === "check_in" ? "Before Check In" : "Before Check Out"}
+              {checkType === "check_in" ? "Before Return" : "Before Check Out"}
             </p>
           </div>
         </div>

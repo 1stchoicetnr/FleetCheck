@@ -1,5 +1,6 @@
 import { missingRequiredPhotos } from "./checkout-completion";
 import { HISTORICAL_SENT_BEFORE, STUCK_UPLOAD_AFTER_MS } from "./delivery-status";
+import { photoStepsForCheck } from "./quick-return";
 import type { CheckoutReport, PhotoAngle, PhotoStep } from "./types";
 
 /**
@@ -22,11 +23,12 @@ const ANGLE_LABEL: Partial<Record<PhotoAngle, string>> = { insurance: "insurance
 
 /** Photo steps as they apply to this check. Old-app checks treat newer slots as optional. */
 export function photoStepsForClient(
-  report: Pick<CheckoutReport, "idempotencyKey" | "createdAt">,
+  report: Pick<CheckoutReport, "idempotencyKey" | "createdAt"> & { type?: CheckoutReport["type"] },
   steps: PhotoStep[]
 ): PhotoStep[] {
-  if (!isLegacyClientReport(report)) return steps;
-  return steps.map((step) =>
+  const forType = photoStepsForCheck(report.type, steps);
+  if (!isLegacyClientReport(report)) return forType;
+  return forType.map((step) =>
     LEGACY_MISSING_ANGLES.includes(step.angle) ? { ...step, required: false } : step
   );
 }
@@ -53,7 +55,7 @@ export function legacyMissingNotes(
 export function stuckReason(
   report: Pick<
     CheckoutReport,
-    "idempotencyKey" | "createdAt" | "photos" | "inspectionForm" | "sentAt" | "archivedAt"
+    "idempotencyKey" | "createdAt" | "photos" | "inspectionForm" | "sentAt" | "archivedAt" | "type"
   >,
   steps: PhotoStep[] | undefined,
   now = Date.now()

@@ -31,6 +31,21 @@ test("old-app check still missing a walkaround photo waits", () => {
   });
 });
 
+test("a Return with the dash photo can be sent without the walkaround", () => {
+  const dash = photo("odometer_fuel");
+  assert.deepEqual(
+    finishDecision(
+      report({
+        type: "check_in",
+        idempotencyKey: "k-return",
+        photos: [dash],
+      }),
+      [step("odometer_fuel"), step("front"), step("insurance")]
+    ),
+    { action: "send" }
+  );
+});
+
 test("current-app check still needs insurance", () => {
   assert.deepEqual(finishDecision(report({ idempotencyKey: "k1" }), steps), {
     action: "wait",

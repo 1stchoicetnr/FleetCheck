@@ -1,6 +1,7 @@
 import { isOdometerFixableMessage, outboxOdometerNeedsFix, parseOdometerInput, ODOMETER_FIX_COPY } from "./odometer-input";
 import { isMileageBlockMessage } from "./odometer-range";
 import { isPhotoStorageDownMessage } from "./photo-storage-down";
+import { dispatcherRequiredFor } from "./quick-return";
 
 /** Fields the create route refuses to store a checkout without. */
 export interface CheckoutCreateFields {
@@ -13,6 +14,7 @@ export interface CheckoutCreateFields {
   dispatcherName?: unknown;
   year?: unknown;
   odometer?: unknown;
+  type?: unknown;
 }
 
 const REQUIRED: Array<{ key: keyof CheckoutCreateFields; label: string; numeric?: boolean }> = [
@@ -40,9 +42,10 @@ function fieldPresent(value: unknown, numeric: boolean, key: keyof CheckoutCreat
 
 /** Human labels for create fields the server would reject. Empty when the body is complete. */
 export function missingCheckoutFieldLabels(body: CheckoutCreateFields): string[] {
-  return REQUIRED.filter((field) => !fieldPresent(body[field.key], Boolean(field.numeric), field.key)).map(
-    (field) => field.label
-  );
+  return REQUIRED.filter((field) => {
+    if (field.key === "dispatcherName" && !dispatcherRequiredFor(body.type)) return false;
+    return !fieldPresent(body[field.key], Boolean(field.numeric), field.key);
+  }).map((field) => field.label);
 }
 
 export interface PresentCheckoutCreateFields {
@@ -71,7 +74,7 @@ export function readCheckoutCreateFields(
     make: String(body.make).trim(),
     model: String(body.model).trim(),
     driverName: String(body.driverName).trim(),
-    dispatcherName: String(body.dispatcherName).trim(),
+    dispatcherName: String(body.dispatcherName ?? "").trim(),
     year: Number(body.year),
     odometer: parsedOdometer.miles,
   };

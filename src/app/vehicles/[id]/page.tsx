@@ -212,7 +212,7 @@ export default function VehicleDetailPage() {
             <CardContent className="py-4 space-y-3">
               <CardTitle className="text-base">Photo comparison</CardTitle>
               <p className="text-sm text-gray-500">
-                Compare check-in photos side by side.
+                Compare return photos side by side.
               </p>
               <PhotoComparison checkIns={checkIns} />
             </CardContent>

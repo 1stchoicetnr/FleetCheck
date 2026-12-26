@@ -36,7 +36,7 @@ export function PhotoComparison({ checkIns }: PhotoComparisonProps) {
   if (sorted.length < 2) {
     return (
       <p className="text-sm text-gray-500">
-        Need at least two check-in records to compare photos.
+        Need at least two return records to compare photos.
       </p>
     );
   }

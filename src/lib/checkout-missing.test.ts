@@ -91,6 +91,24 @@ test("a create body names every missing required field", () => {
   assert.equal(readCheckoutCreateFields({ dispatcherName: "" }), null);
 });
 
+test("a Return create body does not require a dispatcher", () => {
+  const body = {
+    companyId: "company-rad-cab",
+    vehicleId: "vehicle-11",
+    unitNumber: "11",
+    make: "Chrysler",
+    model: "200",
+    driverName: "Amanda Graves",
+    dispatcherName: "",
+    year: 2016,
+    odometer: 153000,
+    type: "check_in",
+  };
+  assert.deepEqual(missingCheckoutFieldLabels(body), []);
+  assert.equal(readCheckoutCreateFields(body)?.dispatcherName, "");
+  assert.deepEqual(missingCheckoutFieldLabels({ ...body, type: "check_out" }), ["dispatcher"]);
+});
+
 test("a stranded validation error tells the driver what is missing and how to fix it", () => {
   const message = missingCheckoutFieldsError(["dispatcher", "make"]);
   const failed = scheduleOutboxFailure(item(), Object.assign(new Error(message), { status: 400 }), 1_000);

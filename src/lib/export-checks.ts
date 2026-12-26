@@ -23,7 +23,7 @@ export function checksToCsv(
     const vehicleLabel = v ? formatVehicleSlackLabel(v) : c.vehicleId;
     return [
       formatDate(c.createdAt),
-      c.type === "check_in" ? "Check In" : "Check Out",
+      c.type === "check_in" ? "Return" : "Check Out",
       vehicleLabel,
       v?.plate ?? "",
       c.driverName,

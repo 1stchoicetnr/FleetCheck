@@ -30,6 +30,8 @@ export interface CheckoutBlockerInput {
   signed: boolean;
   /** Painted unit number does not match, or the read is still in flight. */
   unitHold?: string | null;
+  /** Quick Return skips Precheck and the signature. */
+  skipSignature?: boolean;
 }
 
 export function checkoutBlockers(input: CheckoutBlockerInput): CheckoutBlocker[] {
@@ -59,7 +61,7 @@ export function checkoutBlockers(input: CheckoutBlockerInput): CheckoutBlocker[]
     }
   }
   if (input.unitHold) out.push({ kind: "unit", text: input.unitHold });
-  if (!input.signed) out.push({ kind: "signature", text: "Sign your name" });
+  if (!input.skipSignature && !input.signed) out.push({ kind: "signature", text: "Sign your name" });
   return out;
 }
 

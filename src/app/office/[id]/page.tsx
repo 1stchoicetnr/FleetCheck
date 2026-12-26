@@ -419,7 +419,7 @@ export default function OfficeReportDetailPage() {
                   )}
                   <p className="text-sm text-gray-500">
                     {company?.name ?? "Company"} ·{" "}
-                    {report.type === "check_out" ? "Check out" : "Check in"}
+                    {report.type === "check_out" ? "Check out" : "Return"}
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1">
@@ -447,8 +447,11 @@ export default function OfficeReportDetailPage() {
                   {CLOVER_SERIAL_LABEL}: {formatCloverSerial(report.inspectionForm)}
                 </p>
                 ) : null}
-                <p>Odometer start: {formatMileage(report.odometer)}</p>
-                <p>Dispatcher: {report.dispatcherName}</p>
+                <p>
+                  {report.type === "check_in" ? "Closing odometer" : "Odometer start"}:{" "}
+                  {formatMileage(report.odometer)}
+                </p>
+                {report.dispatcherName.trim() ? <p>Dispatcher: {report.dispatcherName}</p> : null}
                 <p>Photos: {report.photos.length}</p>
               </div>
               {report.inspectionForm && (
@@ -1022,7 +1025,7 @@ export default function OfficeReportDetailPage() {
         open={recordAction !== null}
         title={
           report
-            ? `${recordAction === "delete" ? "Delete" : report.archivedAt ? "Restore" : "Archive"} ${formatUnitLabel(report.unitNumber, report.plate)} ${report.type === "check_in" ? "check-in" : "check-out"} from ${formatCheckoutTime(report.completedAt)}?`
+            ? `${recordAction === "delete" ? "Delete" : report.archivedAt ? "Restore" : "Archive"} ${formatUnitLabel(report.unitNumber, report.plate)} ${report.type === "check_in" ? "return" : "check-out"} from ${formatCheckoutTime(report.completedAt)}?`
             : "Update this report?"
         }
         body={

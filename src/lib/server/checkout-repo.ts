@@ -96,6 +96,12 @@ import { sentMissingPhotoCount } from "@/lib/checkout-slack";
 import { driverPhotoWindowClosed } from "@/lib/photo-window";
 import { effectiveCheckoutSlack } from "@/lib/company-settings";
 import { isGenericDriverName } from "@/lib/driver-name";
+import {
+  isQuickReturn,
+  quickReturnFuelError,
+  quickReturnInspectionForm,
+  signatureRequiredFor,
+} from "@/lib/quick-return";
 import { notifyCheckoutReport } from "./slack-notify";
 import {
   deliverCheckoutSlack,
@@ -892,7 +898,7 @@ export async function createReport(
     (input.plate
       ? await findVehicleByPlate(orgId, input.companyId, input.plate)
       : undefined);
-  if (!input.signatureDataUrl?.trim()) {
+  if (signatureRequiredFor(input.type) && !input.signatureDataUrl?.trim()) {
     throw new SharedBackendError("Driver signature is required", 400);
   }
   if (isGenericDriverName(input.driverName)) {
@@ -905,10 +911,24 @@ export async function createReport(
   );
   const settingsDoc = await readStoredCompanySettings(orgId);
   const published = publicCompanySettings(settingsDoc);
-  const inspection = validateInspectionForm(input.inspectionForm, powertrain, {
-    includeClover: usesClover(published, input.companyId),
-    requireIssueReason: false,
-  });
+  const inspection = isQuickReturn(input.type)
+    ? (() => {
+        const form = quickReturnInspectionForm({
+          make: input.make,
+          model: input.model,
+          powertrain,
+          fuelGauge: input.inspectionForm?.fuelGauge,
+          notes: input.inspectionForm?.additionalComments,
+          inspectedAt: input.inspectionForm?.inspectedAt,
+        });
+        const fuelError = quickReturnFuelError(form, powertrain);
+        if (fuelError) throw new SharedBackendError(fuelError, 400);
+        return { ok: true as const, form, missing: [] as never[] };
+      })()
+    : validateInspectionForm(input.inspectionForm, powertrain, {
+        includeClover: usesClover(published, input.companyId),
+        requireIssueReason: false,
+      });
   if (!inspection.ok) {
     throw new SharedBackendError(inspection.error, 400);
   }
@@ -975,7 +995,7 @@ export async function createReport(
       : {}),
   });
   const photoSteps = photoStepsForClient(
-    { idempotencyKey: input.idempotencyKey, createdAt: now },
+    { idempotencyKey: input.idempotencyKey, createdAt: now, type: input.type },
     photoStepsForCompany(published, input.companyId)
   );
   const report: CheckoutReport = {

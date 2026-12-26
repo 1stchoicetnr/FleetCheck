@@ -22,6 +22,7 @@ export interface MyCheckOutbox {
   signedAt?: string;
   capturedAt?: string;
   photos?: Array<{ capturedAt?: string }>;
+  type?: string;
 }
 
 export interface MyCheckSource extends ServerCheckStatus {

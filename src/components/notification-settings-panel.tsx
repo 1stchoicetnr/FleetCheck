@@ -252,8 +252,8 @@ export function NotificationSettingsPanel({
               }
             />
             <ToggleRow
-              label="Check-in / Check-out alerts"
-              description="Also alert when a driver completes check-in or check-out"
+              label="Return / Check-out alerts"
+              description="Also alert when a driver completes a return or check-out"
               checked={ns.alertOnCheckInOut}
               onChange={(v) =>
                 setSettings({

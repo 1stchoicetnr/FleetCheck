@@ -34,6 +34,7 @@ export type StuckCandidate = Pick<
   | "idempotencyKey"
   | "inspectionForm"
   | "photos"
+  | "type"
 >;
 
 /**

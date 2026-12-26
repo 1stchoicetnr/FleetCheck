@@ -116,7 +116,7 @@ export default function MyChecksPage() {
         <p className="text-sm text-gray-600">
           Each check is saved on this phone, then uploaded, then marked sent.
           Finish sending keeps trying without changing the check. If a required
-          field such as the dispatcher is missing, fill it in on that check and
+          field such as the dispatcher is missing on a Check out, fill it in on that check and
           send the same report again.
         </p>
         {finishNote && (

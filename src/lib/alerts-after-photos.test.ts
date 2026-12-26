@@ -65,6 +65,25 @@ test("a check sent without its required photos says so in Slack", () => {
   assert.equal(missingPhotosSlackLine(0), null);
 });
 
+test("a Return with only the dash photo is not sent without photos", () => {
+  const returnSteps: PhotoStep[] = [
+    { angle: "odometer_fuel", label: "Odometer & Fuel", required: true },
+    { angle: "front", label: "Front", required: true },
+    { angle: "rear", label: "Rear", required: true },
+  ] as unknown as PhotoStep[];
+  const dashOnly = report([{ angle: "odometer_fuel", dataUrl: "https://b/dash.jpg" }], {
+    type: "check_in",
+    dispatcherName: "",
+  });
+  assert.equal(sentMissingPhotoCount(dashOnly, returnSteps), 0);
+  assert.doesNotMatch(
+    checkoutSlackText(dashOnly, { appOrigin: "https://x.test", photoSteps: returnSteps }),
+    /Sent without photos/
+  );
+  const missingDash = report([], { type: "check_in" });
+  assert.equal(sentMissingPhotoCount(missingDash, returnSteps), 1);
+});
+
 test("office list rows keep the missing-photo count but not the images", () => {
   const row = toOfficeListReport({ ...report([{ angle: "front", dataUrl: "stored" }]), missingPhotoCount: 1 });
   assert.equal(row.missingPhotoCount, 1);

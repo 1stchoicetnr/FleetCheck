@@ -159,7 +159,7 @@ export default function ReportsPage() {
             <FileText className="h-12 w-12 mx-auto text-gray-300 mb-4" />
             <p className="text-gray-500">No check records yet.</p>
             <p className="text-sm text-gray-400 mt-1">
-              Records appear here after drivers complete check-ins.
+              Records appear here after drivers complete returns.
             </p>
           </div>
         ) : (
@@ -274,6 +274,6 @@ function legacyRecordLabel(
   const unit = vehicle
     ? formatUnitLabel(vehicle.unitNumber, vehicle.plate)
     : "this unit";
-  const kind = check.type === "check_in" ? "check-in" : "check-out";
+  const kind = check.type === "check_in" ? "return" : "check-out";
   return `${unit} ${kind} from ${formatDate(check.createdAt)}`;
 }

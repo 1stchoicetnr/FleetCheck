@@ -42,6 +42,7 @@ import {
   isPhotoDamageFlagged,
 } from "./photo-flags";
 import { checkoutDamageLines, formatCheckoutTime, fuelGaugeLabel } from "./checkout-slack";
+import { checkoutTypeLabel, isQuickReturn, photoStepsForCheck, returnNotes } from "./quick-return";
 import { companyUsesClover } from "./companies";
 import { INSPEKT_ICON, INSPEKT_NAVY_RGB } from "./brand-mark";
 import {
@@ -210,7 +211,7 @@ export async function generateCheckPDF(
     `Plate: ${vehicle.plate}`,
     `Vehicle: ${vehicle.year} ${vehicle.make} ${vehicle.model}`,
     `Fleet: ${fleet.name} (${fleetTypeLabel(fleet.type)})`,
-    `Check Type: ${check.type === "check_in" ? "Check In" : "Check Out"}`,
+    `Check Type: ${check.type === "check_in" ? "Return" : "Check Out"}`,
     `Driver: ${check.driverName}`,
     `Date: ${formatDate(check.createdAt)}`,
   ];
@@ -398,17 +399,21 @@ export async function generateCheckoutReportPDF(
   const pageHeight = doc.internal.pageSize.getHeight();
   const logo = options.logoDataUrl || (await inspektLogoDataUrl());
   const plate = options.plate ?? report.plate;
-  const steps = walkaroundPhotoSteps(
-    options.steps?.length ? options.steps : PHOTO_ANGLES
+  const returningPdf = isQuickReturn(report.type);
+  const steps = photoStepsForCheck(
+    report.type,
+    walkaroundPhotoSteps(options.steps?.length ? options.steps : PHOTO_ANGLES)
   );
   const photoMap = Object.fromEntries(
     report.photos.filter((p) => p.dataUrl).map((p) => [p.angle, p])
   );
-  const listed = steps.map((step) => ({
-    angle: step.angle,
-    label: step.label,
-    photo: photoMap[step.angle],
-  }));
+  const listed = (returningPdf ? steps.filter((step) => step.required || photoMap[step.angle]) : steps).map(
+    (step) => ({
+      angle: step.angle,
+      label: step.label,
+      photo: photoMap[step.angle],
+    })
+  );
   const listedAngles = new Set(listed.map((item) => item.angle));
   for (const photo of report.photos) {
     if (!photo.dataUrl || listedAngles.has(photo.angle)) continue;
@@ -456,16 +461,22 @@ export async function generateCheckoutReportPDF(
     y += 8;
   };
 
-  section("Checkout");
+  const returning = isQuickReturn(report.type);
+  section(returning ? "Return" : "Checkout");
   addWrapped(`Date and time: ${formatCheckoutTime(report.completedAt)}`);
   addWrapped(`Driver: ${report.driverName.trim() || "—"}`);
-  addWrapped(`Dispatcher: ${report.dispatcherName.trim() || "—"}`);
+  if (!returning || report.dispatcherName.trim()) {
+    addWrapped(`Dispatcher: ${report.dispatcherName.trim() || "—"}`);
+  }
   addWrapped(`Unit: ${formatUnitLabel(report.unitNumber, plate)}`);
   addWrapped(`Odometer: ${formatMileage(report.odometer)}`);
   addWrapped(`Fuel: ${fuelGaugeLabel(report.inspectionForm)}`);
+  const notes = returnNotes(report.inspectionForm);
+  if (returning && notes) addWrapped(`Notes: ${notes}`);
   const damage = checkoutDamageLines(report);
   addWrapped(damage.length ? `Damage: ${damage.join("; ")}` : "Damage: none");
 
+  if (!returning || report.signatureDataUrl?.trim()) {
   section("Driver signature");
   if (report.signedAt) {
     addWrapped(`Signed: ${formatCheckoutTime(report.signedAt)}`);
@@ -499,28 +510,32 @@ export async function generateCheckoutReportPDF(
   } else {
     addWrapped("Signature: missing");
   }
+  }
 
-  section("Precheck");
+  section(returning ? "Return details" : "Precheck");
   const usesClover = options.usesClover ?? companyUsesClover(report.companyId);
   const formLines = [
     `Date: ${formatDateOnly(report.inspectionForm?.inspectedAt || report.completedAt)}`,
     `Name: ${report.driverName}`,
     `Vehicle: ${report.year} ${report.make} ${report.model}`,
     `Unit #: ${report.unitNumber}`,
-    ...(usesClover
+    ...(!returning && usesClover
       ? [`Clover serial (last digits): ${formatCloverSerial(report.inspectionForm)}`]
       : []),
     `Company: ${options.companyName || "—"}`,
     `Plate: ${plate || "—"}`,
-    `Type: ${report.type === "check_in" ? "Check In" : "Check Out"}`,
-    `Odometer start: ${formatMileage(report.odometer)}`,
-    `Dispatcher: ${report.dispatcherName}`,
+    `Type: ${checkoutTypeLabel(report.type)}`,
+    `${returning ? "Closing odometer" : "Odometer start"}: ${formatMileage(report.odometer)}`,
+    ...(!returning || report.dispatcherName.trim()
+      ? [`Dispatcher: ${report.dispatcherName.trim() || "—"}`]
+      : []),
     `Completed: ${formatCheckoutTime(report.completedAt)}`,
     `Photos: ${present.length} of ${listed.length}`,
     `Office id: ${report.id}`,
   ];
   for (const line of formLines) addWrapped(line);
 
+  if (!returning) {
   section("Precheck answers");
   if (report.inspectionForm) {
     for (const line of inspectionFormSummaryLines(report.inspectionForm, {
@@ -559,6 +574,7 @@ export async function generateCheckoutReportPDF(
     addWrapped(
       `DAMAGE flagged: ${damagedPhotos.map((photo) => damageFlagText(photo, report.driverName)).join("; ")}`
     );
+  }
   }
 
   section("Photo index");
