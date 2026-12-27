@@ -37,6 +37,8 @@ Checkout reports, companies, units, review status, and photos are stored on the 
 | `DATABASE_URL` or `POSTGRES_URL` | Neon / Vercel Postgres — companies, units, CR metadata | **Yes** |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob — driver-captured photos | **Yes** (seeded example photos work without it) |
 | `OFFICE_PIN` | Office review PIN (default `1357`) | Optional |
+| `SYNC_API_KEY` | Shared secret for Rad Cab Billing handoff tokens, live vehicle/driver pull, and check push | Optional — unset means the integration stays off |
+| `RAD_CAB_BILLING_URL` | Billing origin (defaults to `https://rad-cab-billing.vercel.app`) | Optional |
 
 `next dev` **without** those vars uses a server-side file store in `.data/` (gitignored). Two browser profiles on the same laptop still share CRs. That fallback is **never** used on Vercel / production — preview will return 503 until Postgres is attached.
 

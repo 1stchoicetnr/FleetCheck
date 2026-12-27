@@ -23,6 +23,9 @@ import {
 import { parseIncludeArchived } from "@/lib/vehicle-archive";
 import { newVehicleCreateDenial } from "@/lib/vehicle-write-access";
 import type { Powertrain } from "@/lib/inspection-form";
+import { RAD_CAB_COMPANY_ID } from "@/lib/companies";
+import { mergeBillingVehicles } from "@/lib/billing-merge-vehicles";
+import { pullBillingVehicles } from "@/lib/server/billing-client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,8 +71,17 @@ export async function GET(req: NextRequest) {
         await listVehicles(orgId, companyId, { includeArchived })
       )
     );
+    let hourlyRecommended: string[] = [];
+    let merged = vehicles;
+    if (!companyId || companyId === RAD_CAB_COMPANY_ID) {
+      const live = await pullBillingVehicles();
+      if (live) {
+        merged = mergeBillingVehicles(vehicles, live.vehicles);
+        hourlyRecommended = live.hourly_recommended_units;
+      }
+    }
     return NextResponse.json(
-      { vehicles },
+      { vehicles: merged, hourly_recommended_units: hourlyRecommended },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {

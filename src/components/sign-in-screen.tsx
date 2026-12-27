@@ -50,7 +50,24 @@ export function SignInScreen() {
   const [pin, setPin] = useState("");
 
   useEffect(() => {
-    if (!loading && user) router.replace(afterSignIn(user));
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("token")) {
+      window.location.replace(`/api/billing-handoff${window.location.search}`);
+      return;
+    }
+    if (!loading && user) {
+      const params = new URLSearchParams(window.location.search);
+      const billing =
+        params.has("driver") ||
+        params.has("driverId") ||
+        params.has("action") ||
+        params.has("returnUrl") ||
+        params.has("unit");
+      if (billing && (user.role === "driver" || user.roleTitle === "Driver")) {
+        router.replace(`/checkout?${params.toString()}`);
+        return;
+      }
+      router.replace(afterSignIn(user));
+    }
   }, [loading, user, router]);
 
   useEffect(() => {
