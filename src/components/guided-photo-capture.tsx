@@ -291,6 +291,8 @@ export function GuidedPhotoCapture({
         });
         return;
       }
+      // Registration and insurance stay required, but white paper often looks
+      // washed out to the glare check. Dark, blank, and blurry shots still block.
       const glare =
         needsSharpPhoto(current.angle) && issue === "glare" ? issue : null;
       if (current.angle === "odometer_fuel") {
