@@ -177,7 +177,7 @@ function CheckoutStartPage() {
     }
     void fetchBillingHandoffState()
       .then((data) => {
-        const next = mergeBillingHandoffState(merged, data.handoff);
+        const next = mergeBillingHandoffState(data.handoff, merged, fromQuery);
         setHandoff(next);
         writeStoredBillingHandoff(next);
         setBillingDrivers(data.drivers);

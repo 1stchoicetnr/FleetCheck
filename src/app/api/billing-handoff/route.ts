@@ -23,11 +23,14 @@ export async function GET(req: NextRequest) {
   const dest = verified.ok
     ? billingHandoffCheckoutPath(handoffStateFromPayload(verified.payload))
     : billingHandoffCheckoutPath(fallback);
-  const res = NextResponse.redirect(new URL(dest, req.url));
-  if (verified.ok) {
+  const res = new NextResponse(null, {
+    status: 307,
+    headers: { Location: dest },
+  });
+  if (verified.ok && token) {
     res.cookies.set(
       HANDOFF_COOKIE,
-      token!.trim(),
+      token.trim(),
       handoffCookieOptions(handoffCookieMaxAge(verified.payload))
     );
   }
