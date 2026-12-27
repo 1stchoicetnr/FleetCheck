@@ -105,9 +105,13 @@ export function isBlockingPhotoIssue(issue: PhotoQualityIssue | null): boolean {
   return issue === "dark" || issue === "blank" || issue === "blur";
 }
 
-/** Document and odometer shots also reject glare unless the driver explains it. */
+/**
+ * Odometer shots also reject glare unless the driver explains it.
+ * Registration and insurance cards are white paper, so they regularly trip the
+ * bright-pixel glare threshold even when the date, VIN, and dates are readable.
+ */
 export function needsSharpPhoto(angle: PhotoAngle): boolean {
-  return angle === "odometer_fuel" || angle === "registration" || angle === "insurance";
+  return angle === "odometer_fuel";
 }
 
 /**

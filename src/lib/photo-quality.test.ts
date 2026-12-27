@@ -27,10 +27,10 @@ test("a flat photo is blank and a washed-out photo is glare", () => {
   assert.equal(photoQualityIssue(sharp, 16, 16), null);
 });
 
-test("only document and odometer slots are checked, and generic driver names are blocked", () => {
+test("only the odometer slot nags on glare, and generic driver names are blocked", () => {
   assert.equal(needsSharpPhoto("odometer_fuel"), true);
-  assert.equal(needsSharpPhoto("registration"), true);
-  assert.equal(needsSharpPhoto("insurance"), true);
+  assert.equal(needsSharpPhoto("registration"), false);
+  assert.equal(needsSharpPhoto("insurance"), false);
   assert.equal(needsSharpPhoto("windshield"), false);
   assert.equal(isGenericDriverName("Driver"), true);
   assert.equal(isGenericDriverName(" driver 2 "), true);
