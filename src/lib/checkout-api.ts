@@ -1,5 +1,5 @@
 import type { VehicleOutOfService } from "./out-of-service";
-import type { StuckCheckRow } from "./stuck-checks";
+import type { StuckCheckRow, StuckUploadSummary } from "./stuck-checks";
 import type { CheckoutInspectionForm, Powertrain } from "./inspection-form";
 import {
   AlertEventType,
@@ -241,6 +241,7 @@ export async function fetchCheckoutReports(options?: {
   total: number;
   flagged: number;
   stuck?: number;
+  stuckChecks?: StuckUploadSummary[];
   limit: number;
   offset: number;
 }> {

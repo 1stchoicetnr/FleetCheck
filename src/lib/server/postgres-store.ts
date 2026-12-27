@@ -913,6 +913,20 @@ export async function pgCountStuckUploads(orgId: string, olderThan: string): Pro
   return orgData.countStuckUploads(orgDb(), orgId, olderThan);
 }
 
+export async function pgListStuckUploads(
+  orgId: string,
+  olderThan: string
+): Promise<Array<{ id: string; unitNumber: string; plate?: string; driverName: string }>> {
+  await pgMigrateAndSeed();
+  const rows = await orgData.listStuckUploads(orgDb(), orgId, olderThan);
+  return rows.map((row) => ({
+    id: String(row.id),
+    unitNumber: String(row.unit_number ?? ""),
+    plate: row.plate ? String(row.plate) : undefined,
+    driverName: String(row.driver_name ?? ""),
+  }));
+}
+
 export async function pgFindReportByIdempotency(
   orgId: string,
   key: string

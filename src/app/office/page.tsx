@@ -26,6 +26,7 @@ import {
   Company,
 } from "@/lib/types";
 import { OFFICE_REPORT_PAGE_SIZE } from "@/lib/office-list";
+import { formatStuckUploadBanner, type StuckUploadSummary } from "@/lib/stuck-checks";
 import { formatCheckoutTime } from "@/lib/checkout-slack";
 import { formatMileage, formatUnitLabel } from "@/lib/utils";
 import { isVehicleArchived } from "@/lib/vehicle-archive";
@@ -59,6 +60,7 @@ function OfficeReportsPage() {
   const [reportTotal, setReportTotal] = useState(0);
   const [flagCount, setFlagCount] = useState(0);
   const [stuckCount, setStuckCount] = useState(0);
+  const [stuckChecks, setStuckChecks] = useState<StuckUploadSummary[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [vehicles, setVehicles] = useState<SharedVehicle[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -101,7 +103,8 @@ function OfficeReportsPage() {
           );
           setReportTotal(page.total);
           setFlagCount(page.flagged);
-          setStuckCount(page.stuck ?? 0);
+          setStuckCount(page.stuckChecks?.length ?? page.stuck ?? 0);
+          setStuckChecks(page.stuckChecks ?? []);
           setCompanies(c);
           setVehicles(v);
           setLoadError("");
@@ -209,9 +212,14 @@ function OfficeReportsPage() {
             <p className="text-sm text-red-600 font-medium">{loadError}</p>
           )}
           {stuckCount > 0 && (
-            <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-900">
-              {stuckCount} check{stuckCount === 1 ? "" : "s"} stuck uploading for more than 30 minutes.
-            </p>
+            <Link
+              href="/office/stuck"
+              className="block min-h-[48px] rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-900"
+            >
+              {stuckChecks.length > 0
+                ? formatStuckUploadBanner(stuckChecks)
+                : `${stuckCount} check${stuckCount === 1 ? "" : "s"} stuck uploading for more than 30 minutes.`}
+            </Link>
           )}
 
           <div className="space-y-1">

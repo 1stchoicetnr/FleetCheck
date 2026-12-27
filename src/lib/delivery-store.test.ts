@@ -122,6 +122,11 @@ test("old checks are marked sent once, and a new upload stays open", async () =>
   await db.exec(`UPDATE checkout_reports SET sent_at = NULL WHERE id = 'new-1'`);
   const waiting = await orgData.countStuckUploads(data, "org-a", "2026-10-20T20:30:00.000Z");
   assert.equal(waiting, 1);
+  const stuckRows = await orgData.listStuckUploads(data, "org-a", "2026-10-20T20:30:00.000Z");
+  assert.equal(stuckRows.length, 1);
+  assert.equal(stuckRows[0]?.id, "new-1");
+  assert.equal(stuckRows[0]?.unit_number, "9");
+  assert.equal(stuckRows[0]?.driver_name, "Ada");
   const mine = await orgData.listReportsForDriver(data, "org-a", "ada");
   assert.equal(mine.length, 2);
 });

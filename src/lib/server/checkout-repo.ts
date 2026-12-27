@@ -90,7 +90,7 @@ import { recordCheckoutAlerts } from "./report-alerts";
 import { qualityOverrideFields } from "@/lib/photo-override";
 import { knownDamageFields } from "@/lib/known-damage";
 import { damageSpotFields } from "@/lib/damage-closeup";
-import { classifyStuckChecks, STUCK_LOOKBACK_DAYS } from "@/lib/stuck-checks";
+import { classifyStuckChecks, STUCK_LOOKBACK_DAYS, stuckUploadsFromReports } from "@/lib/stuck-checks";
 import { alertsReady } from "@/lib/alert-timing";
 import { sentMissingPhotoCount } from "@/lib/checkout-slack";
 import { driverPhotoWindowClosed } from "@/lib/photo-window";
@@ -119,12 +119,12 @@ import {
 import { photoStepsForClient, stuckReason } from "@/lib/legacy-checkout";
 import { checkoutCreatedBeforeSlackCutoff } from "@/lib/slack-delivery";
 import { finishDecision, type FinishDecision } from "@/lib/checkout-finish";
-import { HISTORICAL_SENT_BEFORE, isStuckUpload, STUCK_UPLOAD_AFTER_MS } from "@/lib/delivery-status";
+import { HISTORICAL_SENT_BEFORE, STUCK_UPLOAD_AFTER_MS } from "@/lib/delivery-status";
 import {
   pgAssertFleetInOrg,
   pgDeleteFleet,
   pgFindVehicleByPlate,
-  pgCountStuckUploads,
+  pgListStuckUploads,
   pgListRecentReportsForStuck,
   pgFindReportByIdempotency,
   pgGetReport,
@@ -463,7 +463,7 @@ export async function listReportPage(orgId: string, query: OfficeListQuery) {
   if (mode === "postgres") {
     const status = query.status && query.status !== "all" ? query.status : null;
     const olderThan = new Date(Date.now() - STUCK_UPLOAD_AFTER_MS).toISOString();
-    const [page, stuck] = await Promise.all([pgListReportPage(orgId, {
+    const [page, stuckChecks] = await Promise.all([pgListReportPage(orgId, {
       includeArchived: query.includeArchived,
       companyId: query.companyId,
       vehicleId: query.vehicleId,
@@ -471,7 +471,8 @@ export async function listReportPage(orgId: string, query: OfficeListQuery) {
       limit,
       offset,
       vehicleIds: query.vehicleIds,
-    }), pgCountStuckUploads(orgId, olderThan)]);
+    }), pgListStuckUploads(orgId, olderThan)]);
+    const stuck = stuckChecks.length;
     const published = page.reports.length
       ? publicCompanySettings(await readStoredCompanySettings(orgId))
       : null;
@@ -488,13 +489,15 @@ export async function listReportPage(orgId: string, query: OfficeListQuery) {
         });
       }),
       stuck,
+      stuckChecks,
       limit,
       offset,
     };
   }
-  const local = pageOfficeReports(await localListReports(), { ...query, limit, offset });
-  const stuck = (await localListReports()).filter((report) => isStuckUpload(report)).length;
-  return { ...local, stuck };
+  const localReports = await localListReports();
+  const local = pageOfficeReports(localReports, { ...query, limit, offset });
+  const stuckChecks = stuckUploadsFromReports(localReports);
+  return { ...local, stuck: stuckChecks.length, stuckChecks };
 }
 
 export async function listMyReports(

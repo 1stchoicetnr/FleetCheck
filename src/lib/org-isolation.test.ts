@@ -302,6 +302,19 @@ test("new uploads use the org prefix and old links stay put", async () => {
   assert.throws(() => checkoutObjectPath("  ", "rep-a", "front", "jpg"), OrgAccessError);
 });
 
+test("stuck-upload list stays inside the org and returns unit and driver", async () => {
+  const db = new PGlite();
+  await seed(db);
+  const data = runner(db);
+  const rows = await orgData.listStuckUploads(data, ORG_A, "2024-04-01T00:00:00.000Z");
+  assert.deepEqual(ids(rows), ["rep-a"]);
+  assert.equal(rows[0]?.unit_number, "1");
+  assert.equal(rows[0]?.driver_name, "Ada");
+  assert.deepEqual(ids(await orgData.listStuckUploads(data, ORG_B, "2024-04-01T00:00:00.000Z")), [
+    "rep-b",
+  ]);
+});
+
 test("stuck-checks query stays inside the org and returns only a stored marker for photos", async () => {
   const db = new PGlite();
   await seed(db);
