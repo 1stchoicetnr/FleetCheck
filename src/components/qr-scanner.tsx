@@ -3,6 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, X } from "lucide-react";
 import { Button } from "./ui/button";
+import {
+  classifyCameraStartError,
+  LIVE_CAMERA_START_TIMEOUT_MS,
+} from "@/lib/camera-access";
 
 interface QrScannerProps {
   onScan: (code: string) => void;
@@ -21,10 +25,37 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
 
     async function start() {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setError("This browser can't open the camera. Enter the QR code manually.");
+          return;
+        }
+        let timedOut = false;
+        let timeoutId = 0;
+        const cameraRequest = navigator.mediaDevices.getUserMedia({
           video: { facingMode: "environment" },
         });
-        if (cancelled) {
+        void cameraRequest
+          .then((late) => {
+            if (cancelled || timedOut) late.getTracks().forEach((t) => t.stop());
+          })
+          .catch(() => undefined);
+        let stream: MediaStream;
+        try {
+          stream = await Promise.race([
+            cameraRequest,
+            new Promise<never>((_, reject) => {
+              timeoutId = window.setTimeout(() => {
+                timedOut = true;
+                const timeout = new Error("timeout");
+                timeout.name = "TimeoutError";
+                reject(timeout);
+              }, LIVE_CAMERA_START_TIMEOUT_MS);
+            }),
+          ]);
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
+        if (cancelled || timedOut) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
@@ -62,8 +93,15 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
             "Camera QR scanning not supported in this browser. Enter the code manually."
           );
         }
-      } catch {
-        setError("Camera access denied. Enter the QR code manually.");
+      } catch (error) {
+        const reason = classifyCameraStartError(error);
+        if (reason === "denied") {
+          setError("Camera permission is off. Allow Camera in Chrome or Safari settings, or enter the QR code manually.");
+        } else if (error && typeof error === "object" && "name" in error && (error as { name?: string }).name === "TimeoutError") {
+          setError("The camera took too long to start. Enter the QR code manually.");
+        } else {
+          setError("The camera couldn't start. Enter the QR code manually.");
+        }
       }
     }
 

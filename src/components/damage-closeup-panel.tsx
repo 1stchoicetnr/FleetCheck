@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Button } from "./ui/button";
+import { useState } from "react";
+import { NativeCameraField } from "./native-camera-field";
 import { CarDiagram } from "./car-diagram";
 import { compressImageFile } from "@/lib/utils";
 import { isUsableImageDataUrl, MAX_QUEUED_PHOTO_CHARS } from "@/lib/canvas-safe";
@@ -25,7 +25,6 @@ export function DamageCloseUpPanel({
   onCloseUp: (dataUrl: string) => void;
   onRetakeCloseUp: () => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -81,25 +80,19 @@ export function DamageCloseUpPanel({
               </button>
             </div>
           ) : (
-            <Button type="button" size="lg" className="w-full" disabled={busy} onClick={() => input.current?.click()}>
+            <NativeCameraField
+              disabled={busy}
+              onFile={(file) => void pick(file)}
+              className={`inline-flex w-full min-h-[56px] items-center justify-center rounded-xl px-6 py-4 text-lg font-semibold tracking-tight ${
+                busy ? "bg-[#14532d] text-[#ecfdf5]" : "bg-[#22c55e] text-[#052e16]"
+              }`}
+            >
               {busy ? "Saving…" : "Take close-up"}
-            </Button>
+            </NativeCameraField>
           )}
         </div>
       </div>
       {error && <p className="text-sm font-medium text-red-300">{error}</p>}
-      <input
-        ref={input}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) void pick(file);
-          e.target.value = "";
-        }}
-      />
     </div>
   );
 }

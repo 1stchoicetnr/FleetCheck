@@ -108,7 +108,7 @@ Walkaround order (photo slots after Precheck — tire-tread photos dropped; same
 - Registration: office mainly needs date + VIN readable.
 - Dash / odometer: office mainly needs mileage readable.
 - Night interiors: turn the lights on.
-- **Take photo** opens the phone’s native rear camera. **Choose from library** is the backup. There is no in-app Live Preview or flashlight.
+- The walkaround uses a live rear-camera preview. If the live camera cannot start, the driver sees why (permission, chat-app browser, or a stall) and can **Take photo** with the phone camera. Library photos are still rejected.
 - Checkout header has a **Feedback** pill (Bug / Glitch / Idea, optional note + screenshot) on start, Precheck, and photo walkaround. It DMs Ashley on Slack (`SLACK_WEBHOOK_FEEDBACK` pointed at her DM) and Office keeps a copy at `/office/feedback`.
 - Super Admin **Add Vehicle** writes to the shared checkout unit list (not IndexedDB-only).
 - Super Admin can allow/deny **drivers adding vehicles** on Checkout (default off).
