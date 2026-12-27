@@ -1,10 +1,81 @@
 import { missingRequiredPhotos } from "./checkout-completion";
+import { isStuckUpload } from "./delivery-status";
 import { photoStepsForClient, stuckReason } from "./legacy-checkout";
 import type { CheckoutReport, PhotoStep } from "./types";
+import { formatUnitLabel } from "./utils";
 
 /** A check counts as stuck once it has sat unsent this long. */
 export const STUCK_AFTER_MS = 30 * 60 * 1000;
 export const STUCK_LOOKBACK_DAYS = 14;
+
+/** Compact office-banner row for a check that is still uploading. */
+export interface StuckUploadSummary {
+  id: string;
+  unitNumber: string;
+  plate?: string;
+  driverName: string;
+}
+
+/** How many unit/driver labels the office banner lists before "+ N more". */
+export const STUCK_BANNER_PREVIEW_LIMIT = 3;
+
+export function stuckUploadSummary(report: {
+  id: string;
+  unitNumber?: string | null;
+  plate?: string | null;
+  driverName?: string | null;
+}): StuckUploadSummary {
+  return {
+    id: report.id,
+    unitNumber: report.unitNumber?.trim() ?? "",
+    plate: report.plate?.trim() || undefined,
+    driverName: report.driverName?.trim() ?? "",
+  };
+}
+
+/** Stuck uploads from the full report set, not the current office page. */
+export function stuckUploadsFromReports(
+  reports: Array<{
+    id: string;
+    unitNumber?: string | null;
+    plate?: string | null;
+    driverName?: string | null;
+    createdAt: string;
+    sentAt?: string | null;
+    archivedAt?: string | null;
+  }>,
+  now = Date.now()
+): StuckUploadSummary[] {
+  return reports
+    .filter((report) => isStuckUpload(report, now))
+    .sort(
+      (a, b) =>
+        Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id)
+    )
+    .map((report) => stuckUploadSummary(report));
+}
+
+function stuckUploadWho(check: Pick<StuckUploadSummary, "unitNumber" | "plate" | "driverName">): string {
+  const unit = formatUnitLabel(check.unitNumber, check.plate);
+  const driver = check.driverName.trim() || "Unknown driver";
+  return `${unit} — ${driver}`;
+}
+
+/**
+ * Office `/office` banner copy. Empty when nothing is stuck.
+ * One check names the unit and driver; several list the first few, then "+ N more".
+ */
+export function formatStuckUploadBanner(
+  checks: Array<Pick<StuckUploadSummary, "unitNumber" | "plate" | "driverName">>
+): string {
+  const count = checks.length;
+  if (count === 0) return "";
+  const noun = count === 1 ? "check" : "checks";
+  const shown = checks.slice(0, STUCK_BANNER_PREVIEW_LIMIT).map(stuckUploadWho);
+  const extra = count - shown.length;
+  const who = extra > 0 ? `${shown.join("; ")}; + ${extra} more` : shown.join("; ");
+  return `${count} ${noun} stuck uploading for more than 30 minutes: ${who}`;
+}
 
 export interface StuckCheckRow {
   id: string;

@@ -705,6 +705,20 @@ export async function countStuckUploads(db: OrgDb, orgId: string, olderThan: str
   return Number(rows[0]?.stuck ?? 0);
 }
 
+/** Unit and driver for every unsent check older than `olderThan`. Same set as countStuckUploads. */
+export async function listStuckUploads(db: OrgDb, orgId: string, olderThan: string) {
+  return db.query(
+    `SELECT id, unit_number, plate, driver_name
+     FROM checkout_reports
+     WHERE org_id = $1
+       AND archived_at IS NULL
+       AND sent_at IS NULL
+       AND created_at < $2
+     ORDER BY created_at ASC, id ASC`,
+    [org(orgId), olderThan]
+  );
+}
+
 export async function getReportByIdempotency(db: OrgDb, orgId: string, key: string) {
   const rows = await db.query(
     "SELECT * FROM checkout_reports WHERE org_id = $1 AND idempotency_key = $2 LIMIT 1",

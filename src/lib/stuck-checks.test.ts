@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyStuckChecks, STUCK_AFTER_MS, type StuckCandidate } from "./stuck-checks.ts";
+import {
+  classifyStuckChecks,
+  formatStuckUploadBanner,
+  STUCK_AFTER_MS,
+  stuckUploadsFromReports,
+  type StuckCandidate,
+} from "./stuck-checks.ts";
+import { pageOfficeReports } from "./office-list.ts";
 import { photoSavedLog } from "./photo-log.ts";
-import type { PhotoStep } from "./types.ts";
+import type { CheckoutReport, PhotoStep } from "./types.ts";
 
 const steps = [
   { angle: "front", label: "Front", required: true },
@@ -49,6 +56,116 @@ test("stuck page lists unsent checks over 30 minutes and checks sent without pho
   assert.match(result.stuck[0].reason, /Missing 2 photos/);
   assert.deepEqual(result.sentWithoutPhotos.map((r) => r.id), ["sent-empty"]);
   assert.equal(result.sentWithoutPhotos[0].reason, "Sent without 2 required photos");
+});
+
+test("office stuck banner is empty when nothing is stuck", () => {
+  assert.equal(formatStuckUploadBanner([]), "");
+});
+
+test("office stuck banner names the unit and driver for one stuck check", () => {
+  assert.equal(
+    formatStuckUploadBanner([
+      { unitNumber: "12", plate: "RC-0012", driverName: "Ethan Rocha" },
+    ]),
+    "1 check stuck uploading for more than 30 minutes: Unit 12 · RC-0012 — Ethan Rocha"
+  );
+});
+
+test("office stuck banner lists each unit and driver, then + N more after three", () => {
+  assert.equal(
+    formatStuckUploadBanner([
+      { unitNumber: "12", driverName: "Ethan Rocha" },
+      { unitNumber: "02", driverName: "Joe McCleary" },
+    ]),
+    "2 checks stuck uploading for more than 30 minutes: Unit 12 — Ethan Rocha; Unit 02 — Joe McCleary"
+  );
+  assert.equal(
+    formatStuckUploadBanner([
+      { unitNumber: "12", driverName: "Ethan Rocha" },
+      { unitNumber: "02", driverName: "Joe McCleary" },
+      { unitNumber: "11", driverName: "Amanda Graves" },
+      { unitNumber: "7", driverName: "Ken Taylor" },
+      { unitNumber: "3", driverName: "Pat Lee" },
+    ]),
+    "5 checks stuck uploading for more than 30 minutes: Unit 12 — Ethan Rocha; Unit 02 — Joe McCleary; Unit 11 — Amanda Graves; + 2 more"
+  );
+});
+
+test("stuck banner details include a check older than the first office page", () => {
+  const now = Date.parse("2026-12-27T12:00:00.000Z");
+  const stuckCreated = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+  const reports: CheckoutReport[] = [
+    {
+      id: "stuck-old",
+      companyId: "company-rad-cab",
+      vehicleId: "vehicle-12",
+      unitNumber: "12",
+      plate: "RC-0012",
+      year: 2014,
+      make: "Dodge",
+      model: "Grand Caravan",
+      odometer: 224009,
+      driverName: "Ethan Rocha",
+      dispatcherName: "Jan",
+      type: "check_out",
+      photos: [],
+      status: "complete",
+      completedAt: stuckCreated,
+      reviewStatus: "pending",
+      flagged: false,
+      synced: true,
+      createdAt: stuckCreated,
+    },
+    ...Array.from({ length: 20 }, (_, index) => {
+      const createdAt = new Date(now - (index + 1) * 60_000).toISOString();
+      return {
+        id: `recent-${index}`,
+        companyId: "company-rad-cab",
+        vehicleId: `vehicle-${index}`,
+        unitNumber: String(index + 1),
+        year: 2016,
+        make: "Chrysler",
+        model: "200",
+        odometer: 1000,
+        driverName: "Recent Driver",
+        dispatcherName: "Office",
+        type: "check_out" as const,
+        photos: [],
+        status: "complete" as const,
+        completedAt: createdAt,
+        reviewStatus: "pending" as const,
+        flagged: false,
+        synced: true,
+        createdAt,
+        sentAt: createdAt,
+      };
+    }),
+  ];
+  const page = pageOfficeReports(reports, { limit: 20, offset: 0 });
+  assert.equal(page.reports.some((row) => row.id === "stuck-old"), false);
+  const stuck = stuckUploadsFromReports(reports, now);
+  assert.equal(stuck.length, 1);
+  assert.equal(stuck[0]?.unitNumber, "12");
+  assert.equal(stuck[0]?.driverName, "Ethan Rocha");
+  assert.equal(
+    formatStuckUploadBanner(stuck),
+    "1 check stuck uploading for more than 30 minutes: Unit 12 · RC-0012 — Ethan Rocha"
+  );
+});
+
+test("office stuck banner falls back when unit or driver is missing", () => {
+  assert.equal(
+    formatStuckUploadBanner([{ unitNumber: "", driverName: "Ethan Rocha" }]),
+    "1 check stuck uploading for more than 30 minutes: Unknown unit — Ethan Rocha"
+  );
+  assert.equal(
+    formatStuckUploadBanner([{ unitNumber: "12", driverName: "  " }]),
+    "1 check stuck uploading for more than 30 minutes: Unit 12 — Unknown driver"
+  );
+  assert.equal(
+    formatStuckUploadBanner([{ unitNumber: "", plate: "", driverName: "" }]),
+    "1 check stuck uploading for more than 30 minutes: Unknown unit — Unknown driver"
+  );
 });
 
 test("each saved photo batch logs one line with count, size and time", () => {
