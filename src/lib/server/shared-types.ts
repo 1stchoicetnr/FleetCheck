@@ -46,6 +46,10 @@ export interface SharedVehicle {
   billingTaxPool?: "tax_paid_company" | "reseller_lease";
   billingLastOdometer?: number;
   billingCheckedOutBy?: string;
+  billingLastCheckedAt?: string;
+  currentlyOut?: boolean;
+  checkedOutBy?: string;
+  checkedOutAt?: string;
   createdAt: string;
 }
 

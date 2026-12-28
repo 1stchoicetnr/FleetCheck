@@ -4,6 +4,7 @@ import {
   classifyStuckChecks,
   formatStuckUploadBanner,
   STUCK_AFTER_MS,
+  stuckPageReportSets,
   stuckUploadsFromReports,
   type StuckCandidate,
 } from "./stuck-checks.ts";
@@ -56,6 +57,28 @@ test("stuck page lists unsent checks over 30 minutes and checks sent without pho
   assert.match(result.stuck[0].reason, /Missing 2 photos/);
   assert.deepEqual(result.sentWithoutPhotos.map((r) => r.id), ["sent-empty"]);
   assert.equal(result.sentWithoutPhotos[0].reason, "Sent without 2 required photos");
+});
+
+test("stuck page keeps unsent checks older than 14 days and drops older sent-without-photos", () => {
+  const oldUnsent = new Date(now - 20 * 24 * 60 * 60 * 1000).toISOString();
+  const recentSent = new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString();
+  const oldSent = new Date(now - 20 * 24 * 60 * 60 * 1000).toISOString();
+  const sets = stuckPageReportSets(
+    [
+      check("old-unsent", { createdAt: oldUnsent, completedAt: oldUnsent }),
+      check("recent-sent-empty", { createdAt: recentSent, sentAt: recentSent }),
+      check("old-sent-empty", { createdAt: oldSent, sentAt: oldSent }),
+      check("archived-unsent", { createdAt: oldUnsent, archivedAt: new Date(now).toISOString() }),
+    ],
+    now
+  );
+  assert.deepEqual(sets.forStuck.map((row) => row.id), ["old-unsent"]);
+  assert.deepEqual(
+    sets.forSentWithoutPhotos.map((row) => row.id),
+    ["recent-sent-empty"]
+  );
+  const classified = classifyStuckChecks(sets.forStuck, () => steps, now);
+  assert.deepEqual(classified.stuck.map((row) => row.id), ["old-unsent"]);
 });
 
 test("office stuck banner is empty when nothing is stuck", () => {

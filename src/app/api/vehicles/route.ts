@@ -26,6 +26,7 @@ import type { Powertrain } from "@/lib/inspection-form";
 import { RAD_CAB_COMPANY_ID } from "@/lib/companies";
 import { mergeBillingVehicles } from "@/lib/billing-merge-vehicles";
 import { pullBillingVehicles } from "@/lib/server/billing-client";
+import { vehiclesWithCurrentlyOut } from "@/lib/server/checkout-repo";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -80,6 +81,7 @@ export async function GET(req: NextRequest) {
         hourlyRecommended = live.hourly_recommended_units;
       }
     }
+    merged = await vehiclesWithCurrentlyOut(orgId, merged);
     return NextResponse.json(
       { vehicles: merged, hourly_recommended_units: hourlyRecommended },
       { headers: { "Cache-Control": "no-store" } }

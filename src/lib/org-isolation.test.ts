@@ -315,6 +315,46 @@ test("stuck-upload list stays inside the org and returns unit and driver", async
   ]);
 });
 
+test("unsent stuck-checks query includes checks older than 14 days and stays inside the org", async () => {
+  const db = new PGlite();
+  await seed(db);
+  const data = runner(db);
+  await db.exec(`
+    INSERT INTO checkout_reports (
+      id, org_id, company_id, vehicle_id, unit_number, plate, year, make, model, odometer,
+      driver_name, dispatcher_name, type, status, completed_at, review_status, flagged, created_at
+    ) VALUES
+      ('rep-a-old', '${ORG_A}', '${FLEET_A}', 'veh-a', '1', 'AAA111', 2020, 'Ford', 'Transit', 11,
+        'Ada', 'Office', 'check_out', 'complete', '2024-01-01', 'pending', false, '2024-01-01');
+  `);
+  const rows = await orgData.listUnsentReportsForStuck(data, ORG_A);
+  assert.deepEqual(ids(rows), ["rep-a", "rep-a-old"]);
+  assert.deepEqual(ids(await orgData.listUnsentReportsForStuck(data, ORG_B)), ["rep-b"]);
+});
+
+test("latest unarchived report per unit stays inside the org", async () => {
+  const db = new PGlite();
+  await seed(db);
+  const data = runner(db);
+  await db.exec(`
+    INSERT INTO checkout_reports (
+      id, org_id, company_id, vehicle_id, unit_number, plate, year, make, model, odometer,
+      driver_name, dispatcher_name, type, status, completed_at, review_status, flagged, created_at, archived_at
+    ) VALUES
+      ('rep-a-return', '${ORG_A}', '${FLEET_A}', 'veh-a', '1', 'AAA111', 2020, 'Ford', 'Transit', 12,
+        'Ada', 'Office', 'check_in', 'complete', '2024-03-03', 'pending', false, '2024-03-03', NULL),
+      ('rep-a-archived-out', '${ORG_A}', '${FLEET_A}', 'veh-a', '1', 'AAA111', 2020, 'Ford', 'Transit', 13,
+        'Ada', 'Office', 'check_out', 'complete', '2024-03-04', 'pending', false, '2024-03-04', '2024-03-05');
+  `);
+  const rows = await orgData.listLatestUnarchivedReportsByVehicle(data, ORG_A);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.vehicle_id, "veh-a");
+  assert.equal(rows[0]?.type, "check_in");
+  const other = await orgData.listLatestUnarchivedReportsByVehicle(data, ORG_B);
+  assert.equal(other.length, 1);
+  assert.equal(other[0]?.vehicle_id, "veh-b");
+});
+
 test("stuck-checks query stays inside the org and returns only a stored marker for photos", async () => {
   const db = new PGlite();
   await seed(db);

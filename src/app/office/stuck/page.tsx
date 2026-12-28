@@ -55,9 +55,11 @@ export default function OfficeStuckChecksPage() {
           <div>
             <h2 className="text-xl font-bold text-gray-900">Stuck checks</h2>
             <p className="text-sm text-gray-500">
-              Last 14 days. Read-only. Checks that never reached &quot;sent&quot;, and checks sent
-              without their photos. A check still sitting on a phone that never reached the
-              server is not listed here; it shows in that phone&apos;s upload banner.
+              Read-only. Every unarchived check that never reached &quot;sent&quot; is listed,
+              including ones older than 14 days, so office can open and archive the flag.
+              Checks sent without photos stay on the last 14 days. A check still sitting on a
+              phone that never reached the server is not listed here; it shows in that
+              phone&apos;s upload banner.
             </p>
             <div className="mt-3 space-y-3">
               <OfficeRefreshButton onClick={load} label="Refresh" />

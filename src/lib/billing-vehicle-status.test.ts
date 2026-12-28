@@ -78,6 +78,8 @@ test("live Billing status merges onto FleetCheck units and marks out of service"
         status_reason: "transmission",
         tax_pool: "reseller_lease",
         last_odometer: 12000,
+        last_checked_at: "2026-12-20T18:00:00.000Z",
+        checked_out_by: "Ken Taylor",
         plate: "RC-0002",
       },
     ]
@@ -87,4 +89,6 @@ test("live Billing status merges onto FleetCheck units and marks out of service"
   assert.equal(merged[0]?.billingTaxPool, "reseller_lease");
   assert.equal(merged[0]?.lastMileage, 12000);
   assert.equal(merged[0]?.plate, "RC-0002");
+  assert.equal(merged[0]?.billingCheckedOutBy, "Ken Taylor");
+  assert.equal(merged[0]?.billingLastCheckedAt, "2026-12-20T18:00:00.000Z");
 });
