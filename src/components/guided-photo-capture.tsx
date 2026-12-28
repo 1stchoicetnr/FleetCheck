@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Camera,
   Check,
@@ -13,6 +13,9 @@ import { PhotoExampleCard } from "./photo-example-image";
 import { compressImageFile } from "@/lib/utils";
 import { isUsableImageDataUrl, MAX_QUEUED_PHOTO_CHARS } from "@/lib/canvas-safe";
 import { LiveCameraFrame } from "./live-camera-frame";
+import { NativeCameraField } from "./native-camera-field";
+import { CameraFallbackNotice } from "./camera-fallback-notice";
+import type { CameraStartFailure } from "@/lib/camera-access";
 import {
   PHOTO_ANGLES,
   PhotoAngle,
@@ -131,7 +134,6 @@ export function GuidedPhotoCapture({
   const closeUpOn = Boolean(onDamageSpot && onCloseUp);
   const requiredPhotos = steps.filter((p) => p.required);
   const acceptedCount = requiredPhotos.filter((p) => photos[p.angle]).length;
-  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const firstIncompleteIndex = useMemo(() => {
     const idx = requiredPhotos.findIndex((p) => !photos[p.angle]);
@@ -165,6 +167,8 @@ export function GuidedPhotoCapture({
   const [busy, setBusy] = useState(false);
   const [pickError, setPickError] = useState("");
   const [cameraOff, setCameraOff] = useState(false);
+  const [cameraFailReason, setCameraFailReason] = useState<CameraStartFailure>("unavailable");
+  const [cameraAttempt, setCameraAttempt] = useState(0);
   const [pending, setPending] = useState<{
     dataUrl: string;
     issue: PhotoQualityIssue | null;
@@ -380,9 +384,15 @@ export function GuidedPhotoCapture({
     }
   };
 
-  const openNativeCamera = () => {
-    if (!current || value || busy) return;
-    cameraInputRef.current?.click();
+  const retryLiveCamera = () => {
+    setPickError("");
+    setCameraOff(false);
+    setCameraAttempt((attempt) => attempt + 1);
+  };
+
+  const switchToPhoneCamera = (reason: CameraStartFailure) => {
+    setCameraFailReason(reason);
+    setCameraOff(true);
   };
 
   const retakeAccepted = () => {
@@ -738,10 +748,12 @@ export function GuidedPhotoCapture({
                       />
                     ) : (
                       <LiveCameraFrame
+                        key={cameraAttempt}
                         angle={current.angle}
                         busy={busy}
                         onCapture={(file) => void handlePickedFile(file)}
-                        onUnavailable={() => setCameraOff(true)}
+                        onUnavailable={switchToPhoneCamera}
+                        onUseNative={() => switchToPhoneCamera("manual")}
                       />
                     )}
                   </div>
@@ -752,9 +764,10 @@ export function GuidedPhotoCapture({
                 </div>
                 <div className="photo-capture-actions space-y-3">
                   {cameraOff && (
-                    <p className="photo-capture-hint text-center text-xs text-gray-500">
-                      Match the example, then take the photo with your phone camera
-                    </p>
+                    <CameraFallbackNotice
+                      reason={cameraFailReason}
+                      onRetry={retryLiveCamera}
+                    />
                   )}
 
                   {pickError && (
@@ -775,15 +788,14 @@ export function GuidedPhotoCapture({
                   )}
 
                   {cameraOff && (
-                    <button
-                      type="button"
-                      onClick={openNativeCamera}
-                      disabled={busy}
+                    <NativeCameraField
+                      disabled={busy || Boolean(value)}
+                      onFile={(file) => void handlePickedFile(file)}
                       className={`photo-take-btn w-full h-16 rounded-2xl active:scale-[0.98] transition-all shadow-card flex items-center justify-center gap-3 font-bold text-lg ${primaryButtonClass}`}
                     >
                       <Camera className="h-7 w-7" />
                       {busy ? "Saving photo…" : "Take photo"}
-                    </button>
+                    </NativeCameraField>
                   )}
                   <p className="photo-capture-flash-hint text-center text-xs text-gray-400 leading-snug px-1">
                     Live camera only. The time is saved on the photo. Turn on a light if the shot is dark.
@@ -886,18 +898,6 @@ export function GuidedPhotoCapture({
         </p>
       )}
 
-      <input
-        ref={cameraInputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) void handlePickedFile(file);
-          e.target.value = "";
-        }}
-      />
     </div>
   );
 }

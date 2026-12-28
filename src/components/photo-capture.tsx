@@ -1,9 +1,8 @@
 "use client";
 
-import { useRef } from "react";
 import { Camera, Check, RotateCcw } from "lucide-react";
-import { Button } from "./ui/button";
 import { compressImageFile } from "@/lib/utils";
+import { NativeCameraField } from "./native-camera-field";
 
 interface PhotoCaptureProps {
   label: string;
@@ -13,8 +12,6 @@ interface PhotoCaptureProps {
 }
 
 export function PhotoCapture({ label, hint, value, onCapture }: PhotoCaptureProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
-
   const handleFile = async (file: File) => {
     const compressed = await compressImageFile(file);
     onCapture(compressed);
@@ -34,37 +31,25 @@ export function PhotoCapture({ label, hint, value, onCapture }: PhotoCaptureProp
           <div className="absolute top-2 right-2 bg-[#22c55e] text-[#052e16] rounded-full p-1">
             <Check className="h-4 w-4" />
           </div>
-          <button
-            onClick={() => inputRef.current?.click()}
+          <NativeCameraField
+            onFile={(file) => void handleFile(file)}
             className="absolute bottom-2 right-2 bg-white/90 rounded-lg px-3 py-1.5 text-sm font-medium flex items-center gap-1 shadow"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Retake
-          </button>
+          </NativeCameraField>
         </div>
       ) : (
-        <button
-          onClick={() => inputRef.current?.click()}
+        <NativeCameraField
+          onFile={(file) => void handleFile(file)}
           className="w-full aspect-[4/3] rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 flex flex-col items-center justify-center gap-3 hover:border-brand-400 hover:bg-brand-50 transition-colors"
         >
           <div className="bg-brand-100 rounded-full p-4">
             <Camera className="h-8 w-8 text-brand-600" />
           </div>
           <span className="text-sm font-medium text-gray-600">Tap to take photo</span>
-        </button>
+        </NativeCameraField>
       )}
-
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) handleFile(file);
-        }}
-      />
     </div>
   );
 }
