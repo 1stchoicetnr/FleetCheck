@@ -37,6 +37,11 @@ export interface SharedVehicle {
   lastOilChangeMileage?: number;
   knownIssue?: VehicleKnownIssue;
   outOfService?: VehicleOutOfService;
+  billingServiceStatus?: "active" | "backup" | "maintenance_needed" | "out_of_service";
+  billingStatusReason?: string;
+  billingTaxPool?: "tax_paid_company" | "reseller_lease";
+  billingLastOdometer?: number;
+  billingCheckedOutBy?: string;
   createdAt: string;
 }
 
@@ -166,10 +171,47 @@ export async function fetchVehicles(
   if (companyId) params.set("companyId", companyId);
   if (options?.includeArchived) params.set("includeArchived", "1");
   const qs = params.toString();
-  const data = await api<{ vehicles: SharedVehicle[] }>(
+  const data = await api<{ vehicles: SharedVehicle[]; hourly_recommended_units?: string[] }>(
     `/api/vehicles${qs ? `?${qs}` : ""}`
   );
+  lastHourlyRecommendedUnits = data.hourly_recommended_units ?? [];
   return data.vehicles;
+}
+
+let lastHourlyRecommendedUnits: string[] = [];
+
+export function cachedHourlyRecommendedUnits(): string[] {
+  return lastHourlyRecommendedUnits;
+}
+
+export async function fetchBillingHandoffState() {
+  return api<{
+    handoff: {
+      driverId?: string;
+      driverName?: string;
+      driverType?: "lease" | "hourly";
+      action?: "checkout" | "checkin" | "switch";
+      unit?: string;
+      returnUrl?: string;
+      switchStep?: 1 | 2;
+    } | null;
+    driverType: "lease" | "hourly" | null;
+    drivers: Array<{ id: string; name: string; driver_type: "lease" | "hourly" }>;
+    hourly_recommended_units: string[];
+  }>("/api/billing-handoff/state");
+}
+
+export async function retryBillingSync(reportId?: string) {
+  return api<{
+    inserted: number;
+    updated: number;
+    skipped: number;
+    unmatched_drivers: string[];
+    errors: string[];
+  }>("/api/billing-sync/retry", {
+    method: "POST",
+    body: JSON.stringify(reportId ? { reportId } : {}),
+  });
 }
 
 export async function setVehicleArchived(

@@ -27,6 +27,14 @@ import { pollFinish } from "@/lib/checkout-finish";
 import type { CheckoutInspectionForm } from "@/lib/inspection-form";
 import { CheckoutType } from "@/lib/types";
 import { blocksCheckout, OUT_OF_SERVICE_MESSAGE } from "@/lib/out-of-service";
+import { RAD_CAB_COMPANY_ID } from "@/lib/companies";
+import { billingUnitsMatch } from "@/lib/billing-unit";
+import {
+  billingCheckoutBlocked,
+  billingOutOfServiceMessage,
+  parseBillingServiceStatus,
+} from "@/lib/billing-vehicle-status";
+import { pullBillingVehicles } from "@/lib/server/billing-client";
 import {
   missingCheckoutFieldLabels,
   missingCheckoutFieldsError,
@@ -159,6 +167,20 @@ export async function POST(req: NextRequest) {
     // Office set this unit Out of Service: no new check-outs. A check started
     // before that (sat in a phone's outbox) still goes through.
     const unitNow = await getVehicle(orgId, fields.vehicleId);
+    if (unitNow?.companyId === RAD_CAB_COMPANY_ID) {
+      const live = (await pullBillingVehicles())?.vehicles.find((row) =>
+        billingUnitsMatch(unitNow.unitNumber, row.unit_number)
+      );
+      if (billingCheckoutBlocked(parseBillingServiceStatus(live?.service_status), body.type)) {
+        return NextResponse.json(
+          {
+            error: billingOutOfServiceMessage(live?.status_reason),
+            code: "out_of_service",
+          },
+          { status: 409 }
+        );
+      }
+    }
     if (
       blocksCheckout(
         unitNow?.outOfService,

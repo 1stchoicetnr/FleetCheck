@@ -16,6 +16,18 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const auth = await resolveRequestAuth(req);
+    if (auth.source === "handoff" && auth.userId && auth.role && auth.name) {
+      const profile = publicProfile({
+        id: auth.userId,
+        name: auth.name,
+        email: "",
+        role: auth.role,
+      });
+      return NextResponse.json(
+        { user: { ...profile, fleetIds: [], companyIds: [], fleetScope: "all" } },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
     if (!auth.userId || !auth.role || !auth.name || !auth.email) {
       return NextResponse.json({ user: null }, { headers: { "Cache-Control": "no-store" } });
     }

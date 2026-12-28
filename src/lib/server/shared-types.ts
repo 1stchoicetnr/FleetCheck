@@ -41,6 +41,11 @@ export interface SharedVehicle {
   knownIssue?: VehicleKnownIssue;
   /** Office set this unit Out of Service. Absent = in service. */
   outOfService?: VehicleOutOfService;
+  billingServiceStatus?: "active" | "backup" | "maintenance_needed" | "out_of_service";
+  billingStatusReason?: string;
+  billingTaxPool?: "tax_paid_company" | "reseller_lease";
+  billingLastOdometer?: number;
+  billingCheckedOutBy?: string;
   createdAt: string;
 }
 

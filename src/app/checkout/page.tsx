@@ -33,6 +33,7 @@ import {
   saveCheckoutDraft,
 } from "@/lib/storage";
 import {
+  fetchBillingHandoffState,
   fetchCompanies,
   fetchCompanySettings,
   fetchFleetSettings,
@@ -41,7 +42,25 @@ import {
   upsertSharedVehicle,
 } from "@/lib/checkout-api";
 import { Company, CheckoutType, FUEL_LEVEL_LABELS, type FuelLevel } from "@/lib/types";
-import { defaultCompanyId } from "@/lib/companies";
+import { defaultCompanyId, RAD_CAB_COMPANY_ID } from "@/lib/companies";
+import { BillingHandoffBanner } from "@/components/billing-handoff-banner";
+import {
+  checkoutTypeForBillingAction,
+  parseBillingHandoffQuery,
+  type BillingHandoffState,
+} from "@/lib/billing-query";
+import {
+  mergeBillingHandoffState,
+  readStoredBillingHandoff,
+  writeStoredBillingHandoff,
+} from "@/lib/billing-handoff-client";
+import { findVehicleByBillingUnit } from "@/lib/billing-unit";
+import { shouldPrefillHandoffUnit } from "@/lib/billing-switch";
+import {
+  hourlyResellerWarning,
+  maintenanceNeededMessage,
+  matchBillingDriverType,
+} from "@/lib/billing-vehicle-status";
 import { isCompanyEnabled, usesClover as cloverEnabled } from "@/lib/company-settings";
 import type { PublicCompanySettings } from "@/lib/company-settings";
 import {
@@ -132,10 +151,42 @@ function CheckoutStartPage() {
   const [mileageConfirmedKey, setMileageConfirmedKey] = useState("");
   const [earlierNotices, setEarlierNotices] = useState<string[]>([]);
   const inspectionDate = formatDateOnly(new Date().toISOString());
+  const [handoff, setHandoff] = useState<BillingHandoffState>({});
+  const [billingDrivers, setBillingDrivers] = useState<
+    Array<{ id: string; name: string; driver_type: "lease" | "hourly" }>
+  >([]);
+  const [hourlyRecommended, setHourlyRecommended] = useState<string[]>([]);
 
   useEffect(() => {
     if (user && !canStartCheckout(user.role)) router.replace("/dashboard");
   }, [user, router]);
+
+  useEffect(() => {
+    if (searchParams.get("token")) {
+      window.location.replace(`/api/billing-handoff?${searchParams.toString()}`);
+      return;
+    }
+    const fromQuery = parseBillingHandoffQuery(searchParams);
+    const merged = mergeBillingHandoffState(readStoredBillingHandoff(), fromQuery);
+    setHandoff(merged);
+    writeStoredBillingHandoff(merged);
+    const mapped = checkoutTypeForBillingAction(merged.action, merged.switchStep);
+    if (mapped) setType(mapped);
+    if (merged.action || merged.unit || merged.returnUrl) {
+      setCompanyId((prev) => prev || RAD_CAB_COMPANY_ID);
+    }
+    void fetchBillingHandoffState()
+      .then((data) => {
+        const next = mergeBillingHandoffState(data.handoff, merged, fromQuery);
+        setHandoff(next);
+        writeStoredBillingHandoff(next);
+        setBillingDrivers(data.drivers);
+        setHourlyRecommended(data.hourly_recommended_units);
+        const nextType = checkoutTypeForBillingAction(next.action, next.switchStep);
+        if (nextType) setType(nextType);
+      })
+      .catch(() => {});
+  }, [searchParams]);
 
   useEffect(() => {
     if (searchParams.get("draft")) return;
@@ -247,6 +298,13 @@ function CheckoutStartPage() {
       );
       setVehicles(sorted);
       setVehicleId((prev) => {
+        if (
+          shouldPrefillHandoffUnit(handoff.action, handoff.switchStep) &&
+          handoff.unit
+        ) {
+          const match = findVehicleByBillingUnit(sorted, handoff.unit);
+          if (match) return match.id;
+        }
         if (sorted.some((v) => v.id === prev)) return prev;
         const last = getLastVehicleId(companyId);
         if (last && sorted.some((v) => v.id === last)) return last;
@@ -280,7 +338,7 @@ function CheckoutStartPage() {
     return () => {
       cancelled = true;
     };
-  }, [companyId]);
+  }, [companyId, handoff.action, handoff.switchStep, handoff.unit]);
 
   const filteredVehicles = useMemo(() => {
     const q = unitQuery.trim().toLowerCase();
@@ -316,7 +374,9 @@ function CheckoutStartPage() {
   });
 
   const blockedOutOfService =
-    !addingUnit && Boolean(selected?.outOfService) && type !== "check_in";
+    !addingUnit &&
+    (Boolean(selected?.outOfService) || selected?.billingServiceStatus === "out_of_service") &&
+    type !== "check_in";
 
   const inferredPowertrain = inferPowertrain(
     make,
@@ -592,6 +652,12 @@ function CheckoutStartPage() {
           </p>
         </div>
 
+        <BillingHandoffBanner
+          action={handoff.action}
+          switchStep={handoff.switchStep}
+          driverName={handoff.driverName || user?.name}
+        />
+
         {earlierNotices.map((note) => (
           <div
             key={note}
@@ -699,7 +765,11 @@ function CheckoutStartPage() {
                         <option key={v.id} value={v.id}>
                           {driverUnitWithPlate(v.unitNumber, v.plate)} — {v.year}{" "}
                           {v.make} {v.model}
-                          {v.outOfService ? " — OUT OF SERVICE" : ""}
+                          {v.outOfService || v.billingServiceStatus === "out_of_service"
+                            ? " — OUT OF SERVICE"
+                            : v.billingServiceStatus === "backup"
+                              ? " — Backup"
+                              : ""}
                         </option>
                       ))}
                     </select>
@@ -712,6 +782,41 @@ function CheckoutStartPage() {
                         <p className="text-sm mt-1">
                           Set by {selected.outOfService.by}
                           {selected.outOfService.reason ? ` · ${selected.outOfService.reason}` : ""}
+                        </p>
+                      </div>
+                    )}
+                    {selected?.billingServiceStatus === "maintenance_needed" && type !== "check_in" && (
+                      <div
+                        role="status"
+                        className="mt-2 rounded-xl border-2 border-amber-400 bg-amber-50 p-3 text-amber-950"
+                      >
+                        <p className="text-base font-bold">
+                          {maintenanceNeededMessage(selected.billingStatusReason)}
+                        </p>
+                      </div>
+                    )}
+                    {selected?.billingServiceStatus === "backup" && (
+                      <p className="mt-2 text-sm text-gray-600">Backup unit</p>
+                    )}
+                    {hourlyResellerWarning({
+                      driverType:
+                        handoff.driverType ||
+                        matchBillingDriverType(user?.name, handoff.driverId, billingDrivers),
+                      taxPool: selected?.billingTaxPool,
+                      recommendedUnits: hourlyRecommended,
+                    }) && (
+                      <div
+                        role="status"
+                        className="mt-2 rounded-xl border-2 border-amber-300 bg-amber-50 p-3 text-amber-950"
+                      >
+                        <p className="text-sm font-semibold">
+                          {hourlyResellerWarning({
+                            driverType:
+                              handoff.driverType ||
+                              matchBillingDriverType(user?.name, handoff.driverId, billingDrivers),
+                            taxPool: selected?.billingTaxPool,
+                            recommendedUnits: hourlyRecommended,
+                          })}
                         </p>
                       </div>
                     )}

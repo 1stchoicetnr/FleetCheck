@@ -2,6 +2,7 @@
 
 import { overrideMarker, qualityOverrideCount } from "@/lib/photo-override";
 import { MoveCheckPanel } from "@/components/move-check-panel";
+import { BillingSyncPanel } from "@/components/billing-sync-panel";
 import { driverUnitLabel } from "@/lib/driver-unit";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -382,6 +383,7 @@ export default function OfficeReportDetailPage() {
           </p>
         ) : (
         <div className="max-w-3xl mx-auto px-4 py-6 space-y-5">
+          {report.companyId === RAD_CAB_COMPANY_ID ? <BillingSyncPanel reportId={report.id} /> : null}
           <Card>
             <CardContent className="py-4 space-y-2">
               <div className="flex items-start justify-between gap-2">

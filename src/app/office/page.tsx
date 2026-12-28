@@ -6,6 +6,7 @@ import Link from "next/link";
 import { AppHeader } from "@/components/app-header";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
 import { OfficeCheckoutNav } from "@/components/office-page-actions";
+import { BillingSyncPanel } from "@/components/billing-sync-panel";
 import { OfficePinGate } from "@/components/office-pin-gate";
 import { ReviewStatusBadge } from "@/components/review-status-badge";
 import { DeliveryBadge } from "@/components/delivery-badge";
@@ -246,6 +247,7 @@ function OfficeReportsPage() {
           </div>
 
           <OfficeCheckoutNav user={user} onRefresh={() => loadOffice(0)} />
+          <BillingSyncPanel />
 
           <div className="grid gap-2 sm:grid-cols-3">
             <select

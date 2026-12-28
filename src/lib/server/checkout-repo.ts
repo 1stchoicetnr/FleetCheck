@@ -1,4 +1,5 @@
 import type { VehicleOutOfService } from "@/lib/out-of-service";
+import { pushReportToBilling } from "./billing-push";
 import {
   mergeCompanySettings,
   parseCompanySettings,
@@ -604,6 +605,7 @@ export async function confirmReportSent(
   }
   // The check is sent, so its damage alerts are due now (photos landed, or sent without them).
   await recordAlertsWhenReady(orgId, saved, "sent");
+  void pushReportToBilling(saved, options?.appOrigin);
   return saved;
 }
 

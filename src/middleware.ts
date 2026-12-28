@@ -9,6 +9,13 @@ import { resolveRequestAuth } from "@/lib/server/request-auth";
  * A missing Office PIN must not bounce account users back to /office.
  */
 export async function middleware(req: NextRequest) {
+  const path = req.nextUrl.pathname;
+  if ((path === "/" || path === "/checkout") && req.nextUrl.searchParams.has("token")) {
+    const next = req.nextUrl.clone();
+    next.pathname = "/api/billing-handoff";
+    return NextResponse.redirect(next);
+  }
+  if (path === "/" || path === "/checkout") return NextResponse.next();
   const allowed = await adminPageAllowed({
     officeCookie: req.cookies.get(OFFICE_COOKIE)?.value,
     sessionCookie: req.cookies.get(SESSION_COOKIE)?.value,
@@ -22,6 +29,6 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin", "/admin/:path*"],
+  matcher: ["/", "/checkout", "/admin", "/admin/:path*"],
   runtime: "nodejs",
 };

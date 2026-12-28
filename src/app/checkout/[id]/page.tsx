@@ -61,6 +61,15 @@ import { FailedCheckHeaderFix } from "@/components/failed-check-header-fix";
 import { isPhotoStorageDownMessage, PHOTO_STORAGE_DRIVER_COPY } from "@/lib/photo-storage-down";
 import { isOdometerFixableMessage, odometerStartError, parseOdometerInput } from "@/lib/odometer-input";
 import { isGenericDriverName } from "@/lib/driver-name";
+import { BillingHandoffBanner } from "@/components/billing-handoff-banner";
+import { billingHandoffCheckoutPath } from "@/lib/billing-query";
+import {
+  mergeBillingHandoffState,
+  readStoredBillingHandoff,
+  writeStoredBillingHandoff,
+} from "@/lib/billing-handoff-client";
+import { advanceSwitchFlow } from "@/lib/billing-switch";
+import { validateBillingReturnUrl } from "@/lib/billing-return-url";
 import {
   CheckoutDraft,
   CheckoutReport,
@@ -147,6 +156,8 @@ function CheckoutCapturePage() {
   const [uploadEstimate, setUploadEstimate] = useState("");
   const [submitError, setSubmitError] = useState("");
   const [completed, setCompleted] = useState<CheckoutReport | null>(null);
+  const [handoffReturnUrl, setHandoffReturnUrl] = useState<string | null>(null);
+  const [handoffNotice, setHandoffNotice] = useState("");
   const [savedOnPhone, setSavedOnPhone] = useState(false);
   const [photosReady, setPhotosReady] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -624,7 +635,33 @@ function CheckoutCapturePage() {
           setUploadEstimate(message);
         },
       });
-      if (result.state === "sent") setCompleted(result.report);
+      if (result.state === "sent") {
+        setCompleted(result.report);
+        const handoff = mergeBillingHandoffState(readStoredBillingHandoff());
+        const advanced = advanceSwitchFlow(handoff, result.report.type);
+        if (!advanced.done && advanced.next) {
+          const nextState = {
+            ...handoff,
+            action: "switch" as const,
+            switchStep: advanced.next.switchStep,
+            unit: undefined,
+          };
+          writeStoredBillingHandoff(nextState);
+          setHandoffNotice("Return saved. Next: check out the new unit.");
+          window.setTimeout(() => {
+            router.push(billingHandoffCheckoutPath(nextState));
+          }, 1400);
+        } else {
+          const returnUrl = validateBillingReturnUrl(handoff.returnUrl);
+          if (returnUrl && advanced.redirectToReturnUrl) {
+            setHandoffReturnUrl(returnUrl);
+            setHandoffNotice("Check saved. Returning to the Driver Portal…");
+            window.setTimeout(() => {
+              window.location.assign(returnUrl);
+            }, 1800);
+          }
+        }
+      }
       else {
         setSavedOnPhone(true);
         if (result.error) {
@@ -881,6 +918,11 @@ function CheckoutCapturePage() {
             <Check className="h-12 w-12 text-green-600" />
           </div>
           <h2 className="text-2xl font-bold text-gray-900">Submitted</h2>
+          <BillingHandoffBanner
+            action={readStoredBillingHandoff().action}
+            switchStep={readStoredBillingHandoff().switchStep}
+          />
+          {handoffNotice ? <p className="text-sm font-semibold text-sky-900">{handoffNotice}</p> : null}
           <p className="text-gray-600">
             {driverUnitWithPlate(completed.unitNumber, completed.plate)} — {completed.year}{" "}
             {completed.make} {completed.model}
@@ -902,6 +944,15 @@ function CheckoutCapturePage() {
             >
               Download PDF for Slack
             </Button>
+            {handoffReturnUrl ? (
+              <Button
+                size="lg"
+                className="w-full"
+                onClick={() => window.location.assign(handoffReturnUrl)}
+              >
+                Return to Driver Portal
+              </Button>
+            ) : null}
             <Button
               size="lg"
               className="w-full"
@@ -991,6 +1042,11 @@ function CheckoutCapturePage() {
       />
       {!user && <CheckoutAccountBanner />}
       <div className="checkout-photos-content max-w-lg mx-auto px-4 py-4 flex-1 w-full space-y-4">
+        <BillingHandoffBanner
+          action={readStoredBillingHandoff().action}
+          switchStep={readStoredBillingHandoff().switchStep}
+          driverName={draft.driverName || user?.name}
+        />
         <div className="checkout-unit-card bg-white rounded-2xl border border-gray-200 p-4 text-sm space-y-1">
           <p className="font-semibold text-gray-900">
             {company?.name ?? "Company"} · {driverUnitLabel(vehicle.unitNumber)}

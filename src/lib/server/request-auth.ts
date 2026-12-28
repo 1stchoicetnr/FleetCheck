@@ -1,4 +1,6 @@
 import { CHECKOUT_ACCOUNT_MESSAGE } from "../checkout-account";
+import { HANDOFF_COOKIE, verifyHandoffToken } from "../billing-handoff-token";
+import { billingSyncApiKey } from "./billing-config";
 import { getUser } from "./org-data";
 import { orgFromSession } from "./org-scope";
 import { assertOfficePin, isOfficeRequest } from "./office-pin";
@@ -12,9 +14,11 @@ export type RequestAuth = {
   orgId: string;
   userId: string | null;
   role: MemberRole | null;
-  source: "session" | "open" | "pin";
+  source: "session" | "open" | "pin" | "handoff";
   name?: string;
   email?: string;
+  billingDriverId?: string;
+  billingDriverType?: "lease" | "hourly";
 };
 
 function cookieValue(req: Request, name: string): string | undefined {
@@ -35,24 +39,45 @@ function openAuth(): RequestAuth {
   };
 }
 
+function handoffAuth(req: Request): RequestAuth | null {
+  const cookie = cookieValue(req, HANDOFF_COOKIE);
+  if (!cookie) return null;
+  const verified = verifyHandoffToken(cookie, billingSyncApiKey());
+  if (!verified.ok) return null;
+  return {
+    orgId: orgFromSession(),
+    userId: `billing:${verified.payload.driverId}`,
+    role: "driver",
+    source: "handoff",
+    name: verified.payload.driverName,
+    email: "",
+    billingDriverId: verified.payload.driverId,
+    billingDriverType: verified.payload.driverType,
+  };
+}
+
 /** Read the session cookie. A missing or expired cookie leaves the request open. */
 export async function resolveRequestAuth(req: Request): Promise<RequestAuth> {
   const token = cookieValue(req, SESSION_COOKIE);
-  if (!token) return openAuth();
-  await pgMigrateAndSeed();
-  const db = pgDb();
-  const session = await getSession(db, hashSecret(token));
-  if (!session || !isMemberRole(session.role)) return openAuth();
-  const user = await getUser(db, session.org_id, session.user_id);
-  if (!user || user.active === false) return openAuth();
-  return {
-    orgId: session.org_id,
-    userId: session.user_id,
-    role: session.role,
-    source: "session",
-    name: String(user.name),
-    email: String(user.email),
-  };
+  if (token) {
+    await pgMigrateAndSeed();
+    const db = pgDb();
+    const session = await getSession(db, hashSecret(token));
+    if (session && isMemberRole(session.role)) {
+      const user = await getUser(db, session.org_id, session.user_id);
+      if (user && user.active !== false) {
+        return {
+          orgId: session.org_id,
+          userId: session.user_id,
+          role: session.role,
+          source: "session",
+          name: String(user.name),
+          email: String(user.email),
+        };
+      }
+    }
+  }
+  return handoffAuth(req) ?? openAuth();
 }
 
 export async function orgIdFromRequest(req: Request): Promise<string> {
