@@ -91,7 +91,12 @@ import { recordCheckoutAlerts } from "./report-alerts";
 import { qualityOverrideFields } from "@/lib/photo-override";
 import { knownDamageFields } from "@/lib/known-damage";
 import { damageSpotFields } from "@/lib/damage-closeup";
-import { classifyStuckChecks, STUCK_LOOKBACK_DAYS, stuckUploadsFromReports } from "@/lib/stuck-checks";
+import { classifyStuckChecks, STUCK_LOOKBACK_DAYS, stuckPageReportSets, stuckUploadsFromReports } from "@/lib/stuck-checks";
+import {
+  applyCurrentlyOutToVehicles,
+  latestReportsByVehicle,
+  type LatestUnitReport,
+} from "@/lib/currently-out";
 import { alertsReady } from "@/lib/alert-timing";
 import { sentMissingPhotoCount } from "@/lib/checkout-slack";
 import { driverPhotoWindowClosed } from "@/lib/photo-window";
@@ -127,6 +132,8 @@ import {
   pgFindVehicleByPlate,
   pgListStuckUploads,
   pgListRecentReportsForStuck,
+  pgListUnsentReportsForStuck,
+  pgListLatestUnarchivedReportsByVehicle,
   pgFindReportByIdempotency,
   pgGetReport,
   pgListReportsForDriver,
@@ -1493,14 +1500,43 @@ export async function updateFleetSettings(
   return next;
 }
 
-/** Read-only office view of stuck checks and checks sent without photos (last 14 days). */
+/** Read-only office view of stuck checks (any age) and checks sent without photos (last 14 days). */
 export async function listStuckChecks(orgId: string, now = Date.now()) {
   const mode = assertConfigured();
   const since = new Date(now - STUCK_LOOKBACK_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  const reports =
-    mode === "postgres"
-      ? await pgListRecentReportsForStuck(orgId, since)
-      : (await localListReports()).filter((report) => report.createdAt > since);
   const published = publicCompanySettings(await readStoredCompanySettings(orgId));
-  return classifyStuckChecks(reports, (companyId) => photoStepsForCompany(published, companyId), now);
+  const stepsFor = (companyId: string) => photoStepsForCompany(published, companyId);
+  if (mode === "postgres") {
+    const [unsent, recent] = await Promise.all([
+      pgListUnsentReportsForStuck(orgId),
+      pgListRecentReportsForStuck(orgId, since),
+    ]);
+    return {
+      stuck: classifyStuckChecks(unsent, stepsFor, now).stuck,
+      sentWithoutPhotos: classifyStuckChecks(recent, stepsFor, now).sentWithoutPhotos,
+    };
+  }
+  const sets = stuckPageReportSets(await localListReports(), now);
+  return {
+    stuck: classifyStuckChecks(sets.forStuck, stepsFor, now).stuck,
+    sentWithoutPhotos: classifyStuckChecks(sets.forSentWithoutPhotos, stepsFor, now).sentWithoutPhotos,
+  };
+}
+
+export async function listLatestReportsByVehicle(orgId: string): Promise<Map<string, LatestUnitReport>> {
+  const mode = assertConfigured();
+  if (mode === "postgres") {
+    const rows = await pgListLatestUnarchivedReportsByVehicle(orgId);
+    return latestReportsByVehicle(rows);
+  }
+  return latestReportsByVehicle(await localListReports());
+}
+
+export async function vehiclesWithCurrentlyOut<T extends {
+  id: string;
+  billingCheckedOutBy?: string;
+  billingLastCheckedAt?: string;
+}>(orgId: string, vehicles: T[]): Promise<T[]> {
+  const latest = await listLatestReportsByVehicle(orgId);
+  return applyCurrentlyOutToVehicles(vehicles, latest);
 }

@@ -908,6 +908,27 @@ export async function pgListRecentReportsForStuck(orgId: string, since: string):
   return rows.map(rowToReport);
 }
 
+/** Read-only: every unarchived unsent check for the office stuck-checks page. */
+export async function pgListUnsentReportsForStuck(orgId: string): Promise<CheckoutReport[]> {
+  await pgMigrateAndSeed();
+  const rows = (await orgData.listUnsentReportsForStuck(orgDb(), orgId)) as ReportRow[];
+  return rows.map(rowToReport);
+}
+
+export async function pgListLatestUnarchivedReportsByVehicle(
+  orgId: string
+): Promise<Array<{ vehicleId: string; type: CheckoutReport["type"]; driverName: string; completedAt: string; createdAt: string }>> {
+  await pgMigrateAndSeed();
+  const rows = await orgData.listLatestUnarchivedReportsByVehicle(orgDb(), orgId);
+  return rows.map((row) => ({
+    vehicleId: String(row.vehicle_id),
+    type: row.type === "check_in" ? "check_in" : "check_out",
+    driverName: String(row.driver_name ?? ""),
+    completedAt: new Date(String(row.completed_at)).toISOString(),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+  }));
+}
+
 export async function pgCountStuckUploads(orgId: string, olderThan: string): Promise<number> {
   await pgMigrateAndSeed();
   return orgData.countStuckUploads(orgDb(), orgId, olderThan);

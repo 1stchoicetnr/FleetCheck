@@ -55,7 +55,9 @@ export function stuckUploadsFromReports(
     .map((report) => stuckUploadSummary(report));
 }
 
-function stuckUploadWho(check: Pick<StuckUploadSummary, "unitNumber" | "plate" | "driverName">): string {
+export function stuckUploadLabel(
+  check: Pick<StuckUploadSummary, "unitNumber" | "plate" | "driverName">
+): string {
   const unit = formatUnitLabel(check.unitNumber, check.plate);
   const driver = check.driverName.trim() || "Unknown driver";
   return `${unit} — ${driver}`;
@@ -71,7 +73,7 @@ export function formatStuckUploadBanner(
   const count = checks.length;
   if (count === 0) return "";
   const noun = count === 1 ? "check" : "checks";
-  const shown = checks.slice(0, STUCK_BANNER_PREVIEW_LIMIT).map(stuckUploadWho);
+  const shown = checks.slice(0, STUCK_BANNER_PREVIEW_LIMIT).map(stuckUploadLabel);
   const extra = count - shown.length;
   const who = extra > 0 ? `${shown.join("; ")}; + ${extra} more` : shown.join("; ");
   return `${count} ${noun} stuck uploading for more than 30 minutes: ${who}`;
@@ -89,6 +91,20 @@ export interface StuckCheckRow {
   missingPhotos: number;
   hoursWaiting: number;
   reason: string;
+}
+
+/**
+ * Unsent stuck checks are listed with no lookback so every banner flag can be
+ * opened. Sent-without-photos stays on the recent window.
+ */
+export function stuckPageReportSets<
+  T extends { createdAt: string; sentAt?: string | null; archivedAt?: string | null },
+>(reports: T[], now = Date.now()): { forStuck: T[]; forSentWithoutPhotos: T[] } {
+  const since = now - STUCK_LOOKBACK_DAYS * 24 * 60 * 60 * 1000;
+  return {
+    forStuck: reports.filter((report) => !report.archivedAt && !report.sentAt),
+    forSentWithoutPhotos: reports.filter((report) => Date.parse(report.createdAt) > since),
+  };
 }
 
 export type StuckCandidate = Pick<

@@ -659,10 +659,7 @@ export async function listUnsentReportIds(
   return rows.map((row) => String(row.id));
 }
 
-/** Recent checks for the read-only stuck-checks page. Photo images are never read, only a stored marker. */
-export async function listRecentReportsForStuck(db: OrgDb, orgId: string, since: string, limit = 300) {
-  const rows = await db.query(
-    `SELECT
+const STUCK_REPORT_COLUMNS = `
       id, company_id, vehicle_id, unit_number, plate, year, make, model, odometer,
       driver_name, dispatcher_name, type, status, completed_at, review_status,
       review_notes, new_damage_notes, retake_angles, reviewed_at, reviewed_by,
@@ -680,7 +677,13 @@ export async function listRecentReportsForStuck(db: OrgDb, orgId: string, since:
           FROM jsonb_array_elements(COALESCE(photos, '[]'::jsonb)) AS elem
         ),
         '[]'::jsonb
-      ) AS photos
+      ) AS photos`;
+
+/** Recent checks for the read-only stuck-checks page. Photo images are never read, only a stored marker. */
+export async function listRecentReportsForStuck(db: OrgDb, orgId: string, since: string, limit = 300) {
+  const rows = await db.query(
+    `SELECT
+      ${STUCK_REPORT_COLUMNS}
     FROM checkout_reports
     WHERE org_id = $1
       AND archived_at IS NULL
@@ -690,6 +693,34 @@ export async function listRecentReportsForStuck(db: OrgDb, orgId: string, since:
     [org(orgId), since, limit]
   );
   return rows;
+}
+
+/** Every unarchived unsent check, including ones older than the recent stuck-page window. */
+export async function listUnsentReportsForStuck(db: OrgDb, orgId: string) {
+  const rows = await db.query(
+    `SELECT
+      ${STUCK_REPORT_COLUMNS}
+    FROM checkout_reports
+    WHERE org_id = $1
+      AND archived_at IS NULL
+      AND sent_at IS NULL
+    ORDER BY created_at ASC, id ASC`,
+    [org(orgId)]
+  );
+  return rows;
+}
+
+/** Latest unarchived report per unit, used to decide which vehicles are currently out. */
+export async function listLatestUnarchivedReportsByVehicle(db: OrgDb, orgId: string) {
+  return db.query(
+    `SELECT DISTINCT ON (vehicle_id)
+      vehicle_id, type, driver_name, completed_at, created_at
+     FROM checkout_reports
+     WHERE org_id = $1
+       AND archived_at IS NULL
+     ORDER BY vehicle_id, completed_at DESC, created_at DESC, id DESC`,
+    [org(orgId)]
+  );
 }
 
 export async function countStuckUploads(db: OrgDb, orgId: string, olderThan: string) {

@@ -43,6 +43,7 @@ export function mergeBillingVehicles<T extends MergeableVehicle>(
         ? { billingLastOdometer: match.last_odometer }
         : {}),
       ...(match.checked_out_by ? { billingCheckedOutBy: match.checked_out_by } : {}),
+      ...(match.last_checked_at ? { billingLastCheckedAt: match.last_checked_at } : {}),
     };
     if (!next.lastMileage && typeof match.last_odometer === "number") {
       next.lastMileage = match.last_odometer;

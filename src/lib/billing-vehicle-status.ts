@@ -29,6 +29,7 @@ export interface VehicleBillingEnrichment {
   billingTaxPool?: BillingTaxPool;
   billingLastOdometer?: number;
   billingCheckedOutBy?: string;
+  billingLastCheckedAt?: string;
 }
 
 export const MAINTENANCE_NEEDED_WARNING = "Last car out — maintenance needed";

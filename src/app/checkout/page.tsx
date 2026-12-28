@@ -85,6 +85,11 @@ import { assessMileage, mileageOverrideAllowed, roleMayCorrectOdometer } from "@
 import { driverUnitWithPlate } from "@/lib/driver-unit";
 import { isGenericDriverName } from "@/lib/driver-name";
 import { unitsForCompany } from "@/lib/unit-counts";
+import {
+  currentlyOutLine,
+  returnListHasCurrentlyOutFlags,
+  vehiclesForReturnList,
+} from "@/lib/currently-out";
 import { formatDateOnly, normalizePlate } from "@/lib/utils";
 import { ClipboardCheck } from "lucide-react";
 import { useCheckoutFeedbackMeta } from "@/components/checkout-feedback";
@@ -132,6 +137,7 @@ function CheckoutStartPage() {
   const [newPlate, setNewPlate] = useState("");
   const [newUnitNumber, setNewUnitNumber] = useState("");
   const [type, setType] = useState<CheckoutType>("check_out");
+  const [returnShowAll, setReturnShowAll] = useState(false);
   const [year, setYear] = useState("");
   const [make, setMake] = useState("");
   const [model, setModel] = useState("");
@@ -340,14 +346,25 @@ function CheckoutStartPage() {
     };
   }, [companyId, handoff.action, handoff.switchStep, handoff.unit]);
 
+  const currentlyOutReady = returnListHasCurrentlyOutFlags(vehicles);
+  const currentlyOutVehicles = useMemo(
+    () => vehicles.filter((vehicle) => vehicle.currentlyOut),
+    [vehicles]
+  );
+  const showAllReturnUnits = !returning || returnShowAll || !currentlyOutReady;
+  const returnScopedVehicles = useMemo(
+    () => (returning ? vehiclesForReturnList(vehicles, showAllReturnUnits) : vehicles),
+    [returning, vehicles, showAllReturnUnits]
+  );
+
   const filteredVehicles = useMemo(() => {
     const q = unitQuery.trim().toLowerCase();
-    if (!q) return vehicles;
-    return vehicles.filter((v) => {
-      const hay = `${v.unitNumber} ${v.plate} ${v.year} ${v.make} ${v.model}`.toLowerCase();
+    if (!q) return returnScopedVehicles;
+    return returnScopedVehicles.filter((v) => {
+      const hay = `${v.unitNumber} ${v.plate} ${v.year} ${v.make} ${v.model} ${v.checkedOutBy ?? ""}`.toLowerCase();
       return hay.includes(q) || normalizePlate(v.plate).includes(normalizePlate(q));
     });
-  }, [vehicles, unitQuery]);
+  }, [returnScopedVehicles, unitQuery]);
 
   // A search that hides the open check must not silently select another unit.
   const listedVehicles = useMemo(() => {
@@ -383,6 +400,20 @@ function CheckoutStartPage() {
     model,
     powertrainOverride || selected?.powertrain
   );
+
+  useEffect(() => {
+    if (!returning) return;
+    if (!currentlyOutReady) return;
+    const selected = vehicles.find((vehicle) => vehicle.id === vehicleId);
+    if (editingDraftId && selected && !selected.currentlyOut) {
+      setReturnShowAll(true);
+      return;
+    }
+    if (handoff.unit) {
+      const match = findVehicleByBillingUnit(vehicles, handoff.unit);
+      if (match && !match.currentlyOut) setReturnShowAll(true);
+    }
+  }, [returning, currentlyOutReady, vehicles, vehicleId, editingDraftId, handoff.unit]);
 
   useEffect(() => {
     if (addingUnit) return;
@@ -691,7 +722,10 @@ function CheckoutStartPage() {
                     <button
                       key={value}
                       type="button"
-                      onClick={() => setType(value)}
+                      onClick={() => {
+                        setType(value);
+                        if (value === "check_in") setReturnShowAll(false);
+                      }}
                       className={`min-h-[52px] rounded-xl border-2 font-semibold ${
                         type === value
                           ? "border-brand-600 bg-brand-50 text-brand-800"
@@ -734,6 +768,72 @@ function CheckoutStartPage() {
 
               {!addingUnit && (
                 <>
+                  {returning && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setReturnShowAll(false)}
+                          className={`min-h-[48px] rounded-xl border-2 font-semibold ${
+                            !showAllReturnUnits
+                              ? "border-brand-600 bg-brand-50 text-brand-800"
+                              : "border-gray-200 bg-white text-gray-700"
+                          }`}
+                        >
+                          Currently out only
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReturnShowAll(true)}
+                          className={`min-h-[48px] rounded-xl border-2 font-semibold ${
+                            showAllReturnUnits
+                              ? "border-brand-600 bg-brand-50 text-brand-800"
+                              : "border-gray-200 bg-white text-gray-700"
+                          }`}
+                        >
+                          Show all units
+                        </button>
+                      </div>
+                      {!showAllReturnUnits && filteredVehicles.length > 0 && (
+                        <div className="space-y-2">
+                          <p className="text-sm font-semibold text-gray-900">Out on the road</p>
+                          {filteredVehicles.map((vehicle) => (
+                            <button
+                              key={vehicle.id}
+                              type="button"
+                              onClick={() => setVehicleId(vehicle.id)}
+                              className={`w-full rounded-xl border-2 px-3 py-3 text-left ${
+                                vehicleId === vehicle.id
+                                  ? "border-brand-600 bg-brand-50"
+                                  : "border-gray-200 bg-white"
+                              }`}
+                            >
+                              <p className="font-semibold text-gray-900">
+                                {driverUnitWithPlate(vehicle.unitNumber, vehicle.plate)} — {vehicle.year}{" "}
+                                {vehicle.make} {vehicle.model}
+                              </p>
+                              <p className="text-sm text-gray-600 mt-0.5">
+                                {currentlyOutLine(vehicle) ?? "Currently checked out"}
+                              </p>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {!showAllReturnUnits && currentlyOutReady && currentlyOutVehicles.length === 0 && (
+                        <div className="rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 py-4 text-sm text-gray-700 space-y-3">
+                          <p className="font-semibold text-gray-900">No vehicles are currently checked out.</p>
+                          <p>If this unit left without an Inspekt check-out, show every active unit and pick it.</p>
+                          <button
+                            type="button"
+                            onClick={() => setReturnShowAll(true)}
+                            className="min-h-[48px] w-full rounded-xl border-2 border-brand-600 bg-white font-semibold text-brand-800"
+                          >
+                            Show all units
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <Input
                     label="Search unit or plate"
                     value={unitQuery}
@@ -742,7 +842,9 @@ function CheckoutStartPage() {
                   />
                   <div>
                     <label className="block text-base font-semibold text-gray-900 mb-1.5">
-                      {UNIT_NUMBER_LABEL} (active vehicles)
+                      {returning && !showAllReturnUnits
+                        ? `${UNIT_NUMBER_LABEL} (currently out)`
+                        : `${UNIT_NUMBER_LABEL} (active vehicles)`}
                     </label>
                     <select
                       value={vehicleId}
@@ -770,6 +872,7 @@ function CheckoutStartPage() {
                             : v.billingServiceStatus === "backup"
                               ? " — Backup"
                               : ""}
+                          {returning && currentlyOutLine(v) ? ` — ${currentlyOutLine(v)}` : ""}
                         </option>
                       ))}
                     </select>
@@ -797,6 +900,11 @@ function CheckoutStartPage() {
                     )}
                     {selected?.billingServiceStatus === "backup" && (
                       <p className="mt-2 text-sm text-gray-600">Backup unit</p>
+                    )}
+                    {returning && selected && currentlyOutLine(selected) && (
+                      <p className="mt-2 text-sm font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-xl px-3 py-2">
+                        {currentlyOutLine(selected)}
+                      </p>
                     )}
                     {hourlyResellerWarning({
                       driverType:
@@ -828,7 +936,9 @@ function CheckoutStartPage() {
                     <p className="text-xs text-gray-500 mt-1.5">
                       {unitsLoading
                         ? "Loading this company's units…"
-                        : `${filteredVehicles.length} active unit${filteredVehicles.length === 1 ? "" : "s"} in ${companies.find((c) => c.id === companyId)?.name ?? "this company"}. Archived vehicles stay hidden.`}
+                        : returning && !showAllReturnUnits
+                          ? `${filteredVehicles.length} unit${filteredVehicles.length === 1 ? "" : "s"} currently out in ${companies.find((c) => c.id === companyId)?.name ?? "this company"}.`
+                          : `${filteredVehicles.length} active unit${filteredVehicles.length === 1 ? "" : "s"} in ${companies.find((c) => c.id === companyId)?.name ?? "this company"}. Archived vehicles stay hidden.`}
                     </p>
                   </div>
                 </>
