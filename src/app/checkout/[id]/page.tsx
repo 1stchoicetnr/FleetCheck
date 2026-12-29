@@ -39,6 +39,7 @@ import {
   saveCheckoutDraft,
 } from "@/lib/storage";
 import {
+  fetchBillingHandoffState,
   fetchCompanies,
   fetchCompanySettings,
   fetchKnownDamage,
@@ -62,12 +63,17 @@ import { isPhotoStorageDownMessage, PHOTO_STORAGE_DRIVER_COPY } from "@/lib/phot
 import { isOdometerFixableMessage, odometerStartError, parseOdometerInput } from "@/lib/odometer-input";
 import { isGenericDriverName } from "@/lib/driver-name";
 import { BillingHandoffBanner } from "@/components/billing-handoff-banner";
-import { billingHandoffCheckoutPath } from "@/lib/billing-query";
+import { billingHandoffCheckoutPath, type BillingHandoffState } from "@/lib/billing-query";
 import {
+  completeBillingHandoff,
   mergeBillingHandoffState,
   readStoredBillingHandoff,
   writeStoredBillingHandoff,
 } from "@/lib/billing-handoff-client";
+import {
+  billingHandoffSubmitRedirect,
+  recoverBillingHandoffState,
+} from "@/lib/billing-handoff-nav";
 import { advanceSwitchFlow } from "@/lib/billing-switch";
 import { validateBillingReturnUrl } from "@/lib/billing-return-url";
 import {
@@ -158,6 +164,7 @@ function CheckoutCapturePage() {
   const [completed, setCompleted] = useState<CheckoutReport | null>(null);
   const [handoffReturnUrl, setHandoffReturnUrl] = useState<string | null>(null);
   const [handoffNotice, setHandoffNotice] = useState("");
+  const [handoff, setHandoff] = useState<BillingHandoffState>({});
   const [savedOnPhone, setSavedOnPhone] = useState(false);
   const [photosReady, setPhotosReady] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -204,6 +211,24 @@ function CheckoutCapturePage() {
   useEffect(() => {
     if (user && !canStartCheckout(user.role)) router.replace("/dashboard");
   }, [user, router]);
+
+  useEffect(() => {
+    const stored = readStoredBillingHandoff();
+    setHandoff(stored);
+    if (validateBillingReturnUrl(stored.returnUrl) && stored.action) return;
+    let cancelled = false;
+    void fetchBillingHandoffState()
+      .then((data) => {
+        if (cancelled) return;
+        const next = recoverBillingHandoffState(stored, data.handoff);
+        setHandoff(next);
+        writeStoredBillingHandoff(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     void restoreNaturalOrientation();
@@ -637,28 +662,41 @@ function CheckoutCapturePage() {
       });
       if (result.state === "sent") {
         setCompleted(result.report);
-        const handoff = mergeBillingHandoffState(readStoredBillingHandoff());
-        const advanced = advanceSwitchFlow(handoff, result.report.type);
+        let currentHandoff = mergeBillingHandoffState(readStoredBillingHandoff(), handoff);
+        if (!validateBillingReturnUrl(currentHandoff.returnUrl) || !currentHandoff.action) {
+          try {
+            const data = await fetchBillingHandoffState();
+            currentHandoff = recoverBillingHandoffState(currentHandoff, data.handoff);
+            writeStoredBillingHandoff(currentHandoff);
+            setHandoff(currentHandoff);
+          } catch {
+            // Keep going with whatever this tab already stored.
+          }
+        }
+        const advanced = advanceSwitchFlow(currentHandoff, result.report.type);
         if (!advanced.done && advanced.next) {
           const nextState = {
-            ...handoff,
+            ...currentHandoff,
             action: "switch" as const,
             switchStep: advanced.next.switchStep,
             unit: undefined,
           };
           writeStoredBillingHandoff(nextState);
+          setHandoff(nextState);
           setHandoffNotice("Return saved. Next: check out the new unit.");
           window.setTimeout(() => {
             router.push(billingHandoffCheckoutPath(nextState));
           }, 1400);
         } else {
-          const returnUrl = validateBillingReturnUrl(handoff.returnUrl);
-          if (returnUrl && advanced.redirectToReturnUrl) {
+          const returnUrl = billingHandoffSubmitRedirect(
+            currentHandoff.returnUrl,
+            advanced.redirectToReturnUrl
+          );
+          if (returnUrl) {
             setHandoffReturnUrl(returnUrl);
             setHandoffNotice("Check saved. Returning to the Driver Portal…");
-            window.setTimeout(() => {
-              window.location.assign(returnUrl);
-            }, 1800);
+            await completeBillingHandoff();
+            window.location.assign(returnUrl);
           }
         }
       }
@@ -703,6 +741,7 @@ function CheckoutCapturePage() {
     closeUpGap,
     router,
     fleetVehicles,
+    handoff,
   ]);
 
   if (loading || !draft || (!vehicle && !loadError)) {
@@ -919,8 +958,8 @@ function CheckoutCapturePage() {
           </div>
           <h2 className="text-2xl font-bold text-gray-900">Submitted</h2>
           <BillingHandoffBanner
-            action={readStoredBillingHandoff().action}
-            switchStep={readStoredBillingHandoff().switchStep}
+            action={handoff.action || readStoredBillingHandoff().action}
+            switchStep={handoff.switchStep || readStoredBillingHandoff().switchStep}
           />
           {handoffNotice ? <p className="text-sm font-semibold text-sky-900">{handoffNotice}</p> : null}
           <p className="text-gray-600">
@@ -1043,8 +1082,8 @@ function CheckoutCapturePage() {
       {!user && <CheckoutAccountBanner />}
       <div className="checkout-photos-content max-w-lg mx-auto px-4 py-4 flex-1 w-full space-y-4">
         <BillingHandoffBanner
-          action={readStoredBillingHandoff().action}
-          switchStep={readStoredBillingHandoff().switchStep}
+          action={handoff.action || readStoredBillingHandoff().action}
+          switchStep={handoff.switchStep || readStoredBillingHandoff().switchStep}
           driverName={draft.driverName || user?.name}
         />
         <div className="checkout-unit-card bg-white rounded-2xl border border-gray-200 p-4 text-sm space-y-1">

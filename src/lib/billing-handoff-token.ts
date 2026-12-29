@@ -1,11 +1,13 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import {
+  billingHandoffCheckoutPath,
   parseBillingAction,
   parseBillingDriverType,
   type BillingHandoffAction,
   type BillingHandoffState,
   type BillingDriverType,
 } from "./billing-query";
+import { billingHandoffErrorPath } from "./billing-handoff-error";
 import { validateBillingReturnUrl } from "./billing-return-url";
 
 export const HANDOFF_TTL_SEC = 30 * 60;
@@ -24,6 +26,7 @@ export interface BillingHandoffPayload {
 
 export type HandoffVerifyFailure =
   | "missing_key"
+  | "missing"
   | "malformed"
   | "bad_signature"
   | "expired"
@@ -91,7 +94,7 @@ export function verifyHandoffToken(
   nowMs = Date.now()
 ): HandoffVerifyResult {
   if (!secret || !secret.trim()) return { ok: false, reason: "missing_key" };
-  if (!token || typeof token !== "string") return { ok: false, reason: "malformed" };
+  if (!token || typeof token !== "string" || !token.trim()) return { ok: false, reason: "missing" };
   const parts = token.trim().split(".");
   if (parts.length !== 2 || !parts[0] || !parts[1]) return { ok: false, reason: "malformed" };
   const [body, sigPart] = parts;
@@ -143,5 +146,50 @@ export function handoffCookieOptions(maxAge: number) {
     sameSite: "lax" as const,
     path: "/",
     maxAge,
+  };
+}
+
+/** Expire `fc_billing_handoff` so a later visit cannot stay on the Billing driver. */
+export function clearHandoffCookieOptions() {
+  return handoffCookieOptions(0);
+}
+
+export type HandoffExchangeResult =
+  | {
+      ok: true;
+      dest: string;
+      payload: BillingHandoffPayload;
+      setCookie: true;
+    }
+  | {
+      ok: false;
+      dest: string;
+      reason: HandoffVerifyFailure;
+      setCookie: false;
+      clearCookie: true;
+    };
+
+/** Decide the Checkout redirect for `?token=`. Failures never fall through to a silent login wall. */
+export function exchangeHandoffToken(
+  token: string | null | undefined,
+  secret: string | null | undefined,
+  returnUrl?: unknown,
+  nowMs = Date.now()
+): HandoffExchangeResult {
+  const verified = verifyHandoffToken(token, secret, nowMs);
+  if (!verified.ok) {
+    return {
+      ok: false,
+      dest: billingHandoffErrorPath(verified.reason, returnUrl),
+      reason: verified.reason,
+      setCookie: false,
+      clearCookie: true,
+    };
+  }
+  return {
+    ok: true,
+    dest: billingHandoffCheckoutPath(handoffStateFromPayload(verified.payload)),
+    payload: verified.payload,
+    setCookie: true,
   };
 }

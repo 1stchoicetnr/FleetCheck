@@ -64,6 +64,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     setUser(null);
     localStorage.removeItem(SESSION_KEY);
+    try {
+      sessionStorage.removeItem("fleetcheck-billing-handoff");
+    } catch {
+      // Ignore storage failures on logout.
+    }
     void fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
   }, []);
 

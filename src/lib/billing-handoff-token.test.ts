@@ -87,6 +87,12 @@ test("an unset SYNC_API_KEY cannot verify a token", () => {
   assert.deepEqual(verifyHandoffToken(token, undefined, NOW), { ok: false, reason: "missing_key" });
 });
 
+test("a missing token is rejected separately from a malformed token", () => {
+  assert.deepEqual(verifyHandoffToken("", KEY, NOW), { ok: false, reason: "missing" });
+  assert.deepEqual(verifyHandoffToken(null, KEY, NOW), { ok: false, reason: "missing" });
+  assert.deepEqual(verifyHandoffToken("not-a-token", KEY, NOW), { ok: false, reason: "malformed" });
+});
+
 test("returnUrl must stay on https://rad-cab-billing.vercel.app", () => {
   assert.equal(
     validateBillingReturnUrl("https://rad-cab-billing.vercel.app/driver/home"),
