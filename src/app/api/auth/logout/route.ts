@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { clearHandoffCookieOptions, HANDOFF_COOKIE } from "@/lib/billing-handoff-token";
 import { deleteSession } from "@/lib/server/auth-store";
 import { hashSecret, SESSION_COOKIE } from "@/lib/server/auth-tokens";
 import { applySessionCookie } from "@/lib/server/auth-http";
@@ -28,5 +29,7 @@ export async function POST(req: Request) {
   } else {
     await resolveRequestAuth(req);
   }
-  return applySessionCookie(NextResponse.json({ ok: true }), null);
+  const res = applySessionCookie(NextResponse.json({ ok: true }), null);
+  res.cookies.set(HANDOFF_COOKIE, "", clearHandoffCookieOptions());
+  return res;
 }

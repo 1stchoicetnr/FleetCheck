@@ -55,3 +55,14 @@ export function mergeBillingHandoffState(
 export function handoffStateFromSearch(search: string): BillingHandoffState {
   return parseBillingHandoffQuery(new URLSearchParams(search.startsWith("?") ? search.slice(1) : search));
 }
+
+/** Clear the in-tab handoff copy and the HttpOnly cookie after submit or logout. */
+export async function completeBillingHandoff(): Promise<void> {
+  writeStoredBillingHandoff({});
+  if (typeof window === "undefined") return;
+  await fetch("/api/billing-handoff/complete", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+  }).catch(() => undefined);
+}

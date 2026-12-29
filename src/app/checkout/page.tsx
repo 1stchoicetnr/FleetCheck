@@ -6,7 +6,7 @@ import type { User } from "@/lib/types";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppHeader } from "@/components/app-header";
-import { CheckoutAccountNotice } from "@/components/checkout-account-notice";
+import { CheckoutAccountNotice, CheckoutHandoffErrorNotice } from "@/components/checkout-account-notice";
 import { CHECKOUT_ACCOUNT_MESSAGE } from "@/lib/checkout-account";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,6 +54,8 @@ import {
   readStoredBillingHandoff,
   writeStoredBillingHandoff,
 } from "@/lib/billing-handoff-client";
+import { shouldShowHandoffError } from "@/lib/billing-handoff-error";
+import { validateBillingReturnUrl } from "@/lib/billing-return-url";
 import { findVehicleByBillingUnit } from "@/lib/billing-unit";
 import { shouldPrefillHandoffUnit } from "@/lib/billing-switch";
 import {
@@ -172,6 +174,7 @@ function CheckoutStartPage() {
       window.location.replace(`/api/billing-handoff?${searchParams.toString()}`);
       return;
     }
+    if (shouldShowHandoffError(searchParams)) return;
     const fromQuery = parseBillingHandoffQuery(searchParams);
     const merged = mergeBillingHandoffState(readStoredBillingHandoff(), fromQuery);
     setHandoff(merged);
@@ -657,6 +660,14 @@ function CheckoutStartPage() {
       <div className="flex items-center justify-center min-h-screen">
         <div className="animate-pulse text-brand-600">Loading...</div>
       </div>
+    );
+  }
+
+  if (shouldShowHandoffError(searchParams)) {
+    return (
+      <CheckoutHandoffErrorNotice
+        returnUrl={validateBillingReturnUrl(searchParams.get("returnUrl"))}
+      />
     );
   }
 
