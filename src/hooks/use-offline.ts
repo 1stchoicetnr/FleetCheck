@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   clearCheckoutOutboxItem,
+  discardDriverUnsentCheck,
   flushCheckoutOutbox,
   listOutboxForBanner,
   retryCheckoutOutbox,
@@ -111,7 +112,14 @@ export function usePendingSync() {
     setItems(pending > 0 ? await listOutboxForBanner() : []);
   };
 
-  return { count, items, retry, retrying, online, clear };
+  /** Driver discard of their own unsent check. The banner asks first. */
+  const discard = async (id: string) => {
+    const pending = await discardDriverUnsentCheck({ outboxId: id });
+    setCount(pending);
+    setItems(pending > 0 ? await listOutboxForBanner() : []);
+  };
+
+  return { count, items, retry, retrying, online, clear, discard };
 }
 
 interface SpeechRecognitionResultEvent {

@@ -160,6 +160,10 @@ export interface CheckoutReport {
   deliveryNote?: string;
   /** Office list only: required photos missing on a check that was sent anyway. */
   missingPhotoCount?: number;
+  /** Driver My checks: why this unsent check is still waiting. Not stored. */
+  unsentReason?: string;
+  /** Driver My checks: required photo names still missing. Not stored. */
+  missingPhotoNames?: string[];
   /** Set when the phone finished uploading. Empty means Office is still waiting. */
   sentAt?: string;
   /** ISO timestamp when Office archived this report. Absent = visible in the default list. */
@@ -207,6 +211,10 @@ export interface CheckoutDraft {
   companyName?: string;
   checklistId?: ChecklistId;
   updatedAt: string;
+  /** Server report this draft is correcting. Retries keep this id. */
+  serverReportId?: string;
+  /** Original outbox key. A re-sign during a fix must not mint a new key. */
+  idempotencyKey?: string;
 }
 
 export interface User {

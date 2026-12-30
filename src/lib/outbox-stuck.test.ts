@@ -144,6 +144,7 @@ test("banner details list unit, driver, Pacific date and problem; only office ro
   assert.equal(driverLines[0].when, "Oct 20, 5:31 PM");
   assert.match(driverLines[0].problem, /Server problem/);
   assert.equal(driverLines[0].canClear, false);
+  assert.equal(driverLines[0].canDiscard, true);
   assert.equal(outboxLines([server500], { signedIn: true, role: "management" })[0].canClear, true);
   assert.equal(outboxLines([server500], { signedIn: true, role: "super_admin" })[0].canClear, true);
   assert.equal(outboxLines([server500], { signedIn: false, role: "super_admin" })[0].canClear, false);

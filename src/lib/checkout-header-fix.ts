@@ -1,11 +1,12 @@
 import { missingCheckoutFieldLabels, missingCheckoutFieldsError } from "./checkout-missing";
+import { parseOdometerInput } from "./odometer-input";
 import { dispatcherRequiredFor } from "./quick-return";
 
 /** Shown when the driver tries to continue without a dispatcher. */
 export const DISPATCHER_REQUIRED_MESSAGE =
   "Enter the dispatcher. If you don't know who it is, check the schedule for who is dispatching right now.";
 
-export type HeaderFixField = "dispatcherName" | "make" | "model" | "year" | "unitNumber";
+export type HeaderFixField = "dispatcherName" | "make" | "model" | "year" | "unitNumber" | "odometer";
 
 export interface HeaderFixValues {
   dispatcherName?: string;
@@ -13,6 +14,7 @@ export interface HeaderFixValues {
   model?: string;
   year?: string | number;
   unitNumber?: string;
+  odometer?: string | number;
 }
 
 export interface HeaderFixDraft {
@@ -22,6 +24,7 @@ export interface HeaderFixDraft {
   model: string;
   year: string;
   unitNumber?: string;
+  odometer?: string | number;
   photos?: unknown;
   signatureDataUrl?: string;
   signedAt?: string;
@@ -36,6 +39,7 @@ export interface HeaderFixOutbox {
   model: string;
   year: number;
   unitNumber: string;
+  odometer: number;
   photos: unknown[];
   signatureDataUrl?: string;
   signedAt?: string;
@@ -54,9 +58,10 @@ const LABEL_TO_FIELD: Record<string, HeaderFixField> = {
   model: "model",
   year: "year",
   "unit number": "unitNumber",
+  odometer: "odometer",
 };
 
-const FIELD_ORDER: HeaderFixField[] = ["dispatcherName", "unitNumber", "year", "make", "model"];
+const FIELD_ORDER: HeaderFixField[] = ["dispatcherName", "unitNumber", "year", "make", "model", "odometer"];
 
 const FIELD_LABEL: Record<HeaderFixField, string> = {
   dispatcherName: "Dispatcher",
@@ -64,6 +69,7 @@ const FIELD_LABEL: Record<HeaderFixField, string> = {
   model: "Model",
   year: "Year",
   unitNumber: "Unit number",
+  odometer: "Odometer",
 };
 
 /** Empty dispatcher stops the driver before Precheck and photos. */
@@ -90,6 +96,7 @@ function currentValue(
   current: HeaderFixValues
 ): string {
   if (field === "year") return current.year == null ? "" : String(current.year).trim();
+  if (field === "odometer") return current.odometer == null ? "" : String(current.odometer).trim();
   return String(current[field] ?? "").trim();
 }
 
@@ -111,6 +118,10 @@ export function missingCheckoutHeaderFixFields(
   );
   const blanks = FIELD_ORDER.filter((field) => {
     if (field === "dispatcherName" && !dispatcherNeeded) return false;
+    if (field === "odometer") {
+      if (current.odometer === undefined || current.odometer === "") return false;
+      return !parseOdometerInput(current.odometer).ok;
+    }
     return !currentValue(field, current);
   });
   if (named.size > 0) {
@@ -139,11 +150,13 @@ export function headerFixFieldsForQueuedCheck(item: {
   model?: string;
   year?: string | number;
   unitNumber?: string;
+  odometer?: string | number;
   type?: unknown;
 }): HeaderFixField[] {
   const fields = missingCheckoutHeaderFixFields(item.lastError, item, item.type);
   if (fields.length > 0) return fields;
   if (dispatcherRequiredFor(item.type) && !(item.dispatcherName ?? "").trim()) return ["dispatcherName"];
+  if (item.odometer !== undefined && !parseOdometerInput(item.odometer).ok) return ["odometer"];
   return [];
 }
 
@@ -155,6 +168,7 @@ export function queuedCheckNeedsHeaderFix(item: {
   model?: string;
   year?: string | number;
   unitNumber?: string;
+  odometer?: string | number;
   type?: unknown;
 }): boolean {
   return headerFixFieldsForQueuedCheck(item).length > 0;
@@ -175,6 +189,10 @@ export function headerFixValuesError(
     if (field === "year") {
       const year = Number(String(values.year).trim());
       if (!Number.isFinite(year) || year < 1900) return "Enter the year.";
+    }
+    if (field === "odometer") {
+      const parsed = parseOdometerInput(values.odometer);
+      if (!parsed.ok) return parsed.message;
     }
   }
   return undefined;
@@ -216,6 +234,10 @@ export function applyCheckoutHeaderFix<D extends HeaderFixDraft, I extends Heade
     input.item?.year ?? input.draft?.year,
     input.values.year == null ? undefined : String(input.values.year)
   );
+  const odometerRaw =
+    input.values.odometer ?? input.item?.odometer ?? input.draft?.odometer;
+  const parsedOdometer = parseOdometerInput(odometerRaw);
+  const odometer = parsedOdometer.ok ? parsedOdometer.miles : undefined;
 
   const draft = input.draft
     ? {
@@ -225,6 +247,7 @@ export function applyCheckoutHeaderFix<D extends HeaderFixDraft, I extends Heade
         model,
         unitNumber: unitNumber || input.draft.unitNumber,
         year: year ? String(year) : input.draft.year,
+        odometer: odometer != null ? String(odometer) : input.draft.odometer,
         updatedAt: nowIso,
       }
     : undefined;
@@ -237,6 +260,7 @@ export function applyCheckoutHeaderFix<D extends HeaderFixDraft, I extends Heade
         model,
         unitNumber: unitNumber || input.item.unitNumber,
         year: year || input.item.year,
+        odometer: odometer ?? input.item.odometer,
         permanent: false,
         lastError: undefined,
         lastStatus: undefined,
