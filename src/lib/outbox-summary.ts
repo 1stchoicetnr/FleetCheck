@@ -18,6 +18,8 @@ export interface OutboxLine {
   kind: OutboxProblemKind;
   /** Office, Manager and Owner may clear a stuck check from this phone. */
   canClear: boolean;
+  /** The signed-in driver may discard their own unsent check. */
+  canDiscard: boolean;
   /** Set when this check was signed on an earlier Pacific day and is still here. */
   previousDayNote?: string;
   /** Opens the check so the driver can fill in what the server refused. */
@@ -107,6 +109,7 @@ export function outboxLines(
         problem: previousDayNote && problem.kind === "waiting" ? previousDayNote : problem.text,
         kind: problem.kind,
         canClear: office,
+        canDiscard: viewer.signedIn && !office,
         previousDayNote,
         fixHref: checkoutFixHref(item.draftId, item.lastError, item.odometer),
       };

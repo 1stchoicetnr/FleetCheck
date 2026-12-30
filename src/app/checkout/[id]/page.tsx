@@ -48,7 +48,15 @@ import {
   readUnitStickerPhoto,
   SharedVehicle,
 } from "@/lib/checkout-api";
-import { fixQueuedCheckoutHeader, retryCheckoutOutbox, submitCheckoutFromDraft } from "@/lib/checkout-outbox";
+import {
+  discardDriverUnsentCheck,
+  fixQueuedCheckoutHeader,
+  restoreCheckoutDraftFromOutbox,
+  restoreCheckoutDraftFromServer,
+  retryCheckoutOutbox,
+  submitCheckoutFromDraft,
+} from "@/lib/checkout-outbox";
+import { inspectionAnswersChanged } from "@/lib/checkout-driver-fix";
 import { driverUploadMessage } from "@/lib/delivery-status";
 import { isDriverFixableOutboxError } from "@/lib/checkout-missing";
 import {
@@ -193,6 +201,8 @@ function CheckoutCapturePage() {
   const [headerFixValues, setHeaderFixValues] = useState<HeaderFixValues>({});
   const [headerFixError, setHeaderFixError] = useState("");
   const [headerFixSaving, setHeaderFixSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const signedFormRef = useRef<string>("");
 
   useCheckoutFeedbackMeta({
     unitId: vehicle?.id,
@@ -295,7 +305,14 @@ function CheckoutCapturePage() {
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      const d = await getCheckoutDraft(draftId);
+      if (loading) return;
+      let d = await getCheckoutDraft(draftId);
+      if (!d && user?.id) {
+        d = (await restoreCheckoutDraftFromOutbox(draftId, user.id).catch(() => undefined)) ?? undefined;
+      }
+      if (!d && user?.id && draftId.startsWith("fix-")) {
+        d = await restoreCheckoutDraftFromServer(draftId.slice(4), user.id).catch(() => undefined);
+      }
       if (cancelled) return;
       if (!d) {
         router.replace("/checkout");
@@ -314,7 +331,8 @@ function CheckoutCapturePage() {
         unitNumber: d.unitNumber,
       });
       const queued = (await listCheckoutOutbox().catch(() => [])).find((item) => item.draftId === d.id);
-      if (queued && searchParams.get("focus") !== "odometer") {
+      const fixing = Boolean(searchParams.get("fix") || searchParams.get("focus") === "odometer");
+      if (queued && searchParams.get("focus") !== "odometer" && !fixing) {
         const fields = headerFixFieldsForQueuedCheck({ ...queued, type: queued.type ?? d.type });
         if (fields.length > 0) {
           setHeaderFixFields(fields);
@@ -324,6 +342,7 @@ function CheckoutCapturePage() {
             model: queued.model || d.model,
             year: String(queued.year || d.year),
             unitNumber: queued.unitNumber || d.unitNumber,
+            odometer: String(queued.odometer || d.odometer),
           });
           setSavedOnPhone(true);
           setSubmitError(
@@ -338,7 +357,7 @@ function CheckoutCapturePage() {
           (d.signedAt && dispatcherNameError(d.dispatcherName)))
       ) {
         setHeaderFixFields(["dispatcherName"]);
-        if (d.signedAt) {
+        if (d.signedAt && !fixing) {
           setSavedOnPhone(true);
           setSubmitError(DISPATCHER_REQUIRED_MESSAGE);
         }
@@ -356,11 +375,19 @@ function CheckoutCapturePage() {
         includeClover: cloverEnabled(null, d.companyId),
       }).ok;
       const resumeReview = searchParams.get("phase") === "review" && formOk;
-      if (isQuickReturn(d.type)) {
+      const fix = searchParams.get("fix");
+      if (fix === "inspect") {
+        setPhase("inspect");
+      } else if (fix === "photos") {
+        setPhase("photos");
+      } else if (fix === "signature") {
+        setPhase("review");
+      } else if (isQuickReturn(d.type)) {
         setPhase(resumeReview ? "review" : "photos");
       } else {
         setPhase(resumeReview ? "review" : formOk && !isPrecheckRed(form) ? "photos" : "inspect");
       }
+      signedFormRef.current = JSON.stringify(form);
       const applyUnit = (found: SharedVehicle | null, companies: Company[]) => {
         setVehicle(found);
         if (found?.archivedAt) {
@@ -398,13 +425,38 @@ function CheckoutCapturePage() {
     return () => {
       cancelled = true;
     };
-  }, [draftId, router, searchParams]);
+  }, [draftId, router, searchParams, user?.id, loading]);
 
   useEffect(() => {
     if (!draft || !vehicle) return;
     const next = inferPowertrain(draft.make, draft.model, vehicle.powertrain);
     setInspectionForm((prev) => applyPowertrainToForm(prev, next));
   }, [draft, vehicle]);
+
+  useEffect(() => {
+    if (!signedAt || !signatureDataUrl) return;
+    const current = JSON.stringify(inspectionForm);
+    if (!signedFormRef.current) {
+      signedFormRef.current = current;
+      return;
+    }
+    let previous: unknown;
+    try {
+      previous = JSON.parse(signedFormRef.current);
+    } catch {
+      previous = undefined;
+    }
+    if (
+      inspectionAnswersChanged(
+        previous as typeof inspectionForm | undefined,
+        inspectionForm
+      )
+    ) {
+      setSignatureDataUrl("");
+      setSignedAt("");
+      signedFormRef.current = current;
+    }
+  }, [inspectionForm, signedAt, signatureDataUrl]);
 
   useEffect(() => {
     if (!draft || draft.id !== draftId) return;
@@ -640,7 +692,7 @@ function CheckoutCapturePage() {
           inspectedAt: capturedAt,
         },
         signatureDataUrl: signatureDataUrl || undefined,
-        signedAt: signedAt || capturedAt,
+        signedAt: draft.signedAt || signedAt || capturedAt,
         photos,
         photoFlags,
         mileageConfirmed,
@@ -936,7 +988,52 @@ function CheckoutCapturePage() {
             <Button size="lg" className="w-full" onClick={() => void handleSubmit()} disabled={submitting}>
               {submitting ? "Retrying…" : "Retry"}
             </Button>
+            {!confirmDiscard ? (
+              <Button
+                size="lg"
+                variant="secondary"
+                className="w-full"
+                type="button"
+                onClick={() => setConfirmDiscard(true)}
+              >
+                Discard
+              </Button>
+            ) : (
+              <div className="space-y-2 rounded-xl border border-red-200 bg-white p-3">
+                <p className="text-sm">
+                  Discard this unsent check? Photos on this phone will be lost, and any office
+                  copy that was never sent will be archived.
+                </p>
+                <Button
+                  size="lg"
+                  className="w-full"
+                  type="button"
+                  onClick={() => {
+                    void discardDriverUnsentCheck({
+                      draftId: draft.id,
+                      serverReportId: draft.serverReportId,
+                    })
+                      .then(() => router.push("/my-checks"))
+                      .catch((err: Error) => setSubmitError(err.message || "Could not discard this check."));
+                  }}
+                >
+                  Yes, discard this check
+                </Button>
+                <Button
+                  size="lg"
+                  variant="secondary"
+                  className="w-full"
+                  type="button"
+                  onClick={() => setConfirmDiscard(false)}
+                >
+                  Keep check
+                </Button>
+              </div>
+            )}
           </div>
+          <Button size="lg" variant="secondary" className="w-full" onClick={() => router.push("/checkout")}>
+            Start a new check
+          </Button>
           <Button size="lg" variant="secondary" className="w-full" onClick={() => router.push("/my-checks")}>
             My recent checks
           </Button>

@@ -12,6 +12,7 @@ import {
 } from "./types";
 import type { FleetSettings } from "./fleet-settings";
 import type { RankedMoveUnit } from "./move-check";
+import type { DriverCorrectionPatch } from "./checkout-driver-fix";
 
 export interface SharedFleet {
   id: string;
@@ -495,6 +496,35 @@ export async function fetchCheckoutReport(
 ): Promise<CheckoutReport | null> {
   const data = await api<{ report: CheckoutReport | null }>(
     `/api/checkout-reports/${id}`
+  );
+  return data.report;
+}
+
+/** Driver read of their own check, including one Office archived. */
+export async function fetchDriverCheckoutReport(
+  id: string
+): Promise<CheckoutReport | null> {
+  const data = await api<{ report: CheckoutReport | null }>(
+    `/api/checkout-reports/${id}/driver`
+  );
+  return data.report;
+}
+
+export async function correctDriverCheckoutReport(
+  id: string,
+  patch: DriverCorrectionPatch
+): Promise<CheckoutReport> {
+  const data = await api<{ report: CheckoutReport }>(
+    `/api/checkout-reports/${id}/driver`,
+    { method: "PATCH", body: JSON.stringify(patch) }
+  );
+  return data.report;
+}
+
+export async function discardDriverCheckoutReport(id: string): Promise<CheckoutReport> {
+  const data = await api<{ report: CheckoutReport }>(
+    `/api/checkout-reports/${id}/discard`,
+    { method: "POST", body: JSON.stringify({}) }
   );
   return data.report;
 }

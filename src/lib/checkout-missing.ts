@@ -108,9 +108,35 @@ export function notSentValidationMessage(message: string | undefined): string | 
   if (/signature/i.test(text)) {
     return "Not sent. Here's what's missing: the signature. Open the check and sign it.";
   }
+  if (/fill precheck|fill required fields|clover/i.test(text)) {
+    return `Not sent. Here's what's missing: the inspection answers. ${text}`;
+  }
+  if (/missing photos?/i.test(text) && !/needs its photos/i.test(text)) {
+    return "Not sent. Here's what's missing: photos. Open the check and add the missing photos.";
+  }
   if (isMileageBlockMessage(text)) return text;
   if (isOdometerFixableMessage(text)) return ODOMETER_FIX_COPY;
   return null;
+}
+
+export type CheckoutFixTarget = "header" | "odometer" | "signature" | "inspect" | "photos" | "check";
+
+/** Which part of the same check the driver should open. */
+export function checkoutFixKind(
+  message: string | undefined,
+  odometer?: unknown
+): CheckoutFixTarget | undefined {
+  if (isPhotoStorageDownMessage(message)) return undefined;
+  if (outboxOdometerNeedsFix(message, odometer)) return "odometer";
+  const text = (message ?? "").trim();
+  if (/signature/i.test(text)) return "signature";
+  if (/fill precheck|fill required fields|inspection answers|clover/i.test(text)) return "inspect";
+  if (/needs its photos|missing photos?|photo/i.test(text) && !/closed for new photos/i.test(text)) {
+    return "photos";
+  }
+  if (isDriverFixableOutboxError(message) || /missing required|dispatcher/i.test(text)) return "header";
+  if (text) return "check";
+  return "check";
 }
 
 /** Where Fix this check goes. A bad odometer opens that field on the same check. */
@@ -119,15 +145,23 @@ export function checkoutFixHref(
   message: string | undefined,
   odometer?: unknown
 ): string | undefined {
-  if (isPhotoStorageDownMessage(message)) return undefined;
-  if (outboxOdometerNeedsFix(message, odometer)) return `/checkout/${draftId}?focus=odometer`;
-  if (isDriverFixableOutboxError(message)) return `/checkout/${draftId}?fix=header`;
-  return undefined;
+  if (!draftId || isPhotoStorageDownMessage(message)) return undefined;
+  const kind = checkoutFixKind(message, odometer);
+  if (!kind) return undefined;
+  if (kind === "odometer") return `/checkout/${draftId}?focus=odometer`;
+  if (kind === "header") return `/checkout/${draftId}?fix=header`;
+  if (kind === "signature") return `/checkout/${draftId}?fix=signature`;
+  if (kind === "inspect") return `/checkout/${draftId}?fix=inspect`;
+  if (kind === "photos") return `/checkout/${draftId}?fix=photos`;
+  return `/checkout/${draftId}?fix=1`;
 }
 
 /** True when the driver should open the check and fix it, not just tap Retry. */
 export function isDriverFixableOutboxError(message: string | undefined): boolean {
   if (isPhotoStorageDownMessage(message)) return false;
   if (notSentValidationMessage(message)) return true;
+  if (/fill precheck|fill required fields|missing photos?/i.test(message ?? "")) {
+    return true;
+  }
   return (message ?? "").startsWith("Not sent. Here's what's missing");
 }

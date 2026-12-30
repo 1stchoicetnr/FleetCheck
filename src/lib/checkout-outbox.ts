@@ -1,8 +1,11 @@
 "use client";
 
 import {
+  correctDriverCheckoutReport,
   createCheckoutReport,
+  discardDriverCheckoutReport,
   fetchCheckoutReport,
+  fetchDriverCheckoutReport,
   fetchMyChecks,
   markCheckoutSent,
   uploadCheckoutPhotos,
@@ -39,7 +42,13 @@ import {
 } from "./checkout-header-fix";
 import { saveLastDispatcherName } from "./checkout-prefs";
 import { dispatcherRequiredFor } from "./quick-return";
-import type { CheckoutReport, CheckoutType, PhotoAngle, PhotoFlagState } from "./types";
+import type { CheckoutDraft, CheckoutReport, CheckoutType, PhotoAngle, PhotoFlagState } from "./types";
+import {
+  checkoutDraftFromOutbox,
+  checkoutDraftFromReport,
+  driverCorrectionFromDraft,
+  inspectionAnswersChanged,
+} from "./checkout-driver-fix";
 import type { CheckoutInspectionForm } from "./inspection-form";
 import { registerCheckoutBackgroundSync } from "./checkout-flush";
 import { driverUploadMessage } from "./delivery-status";
@@ -139,6 +148,7 @@ export async function fixQueuedCheckoutHeader(
       model: draft?.model,
       year: draft?.year,
       unitNumber: draft?.unitNumber,
+      odometer: draft?.odometer,
       type: draft?.type,
     }
   );
@@ -155,6 +165,7 @@ export async function fixQueuedCheckoutHeader(
     model: values.model ?? item?.model ?? draft?.model,
     year: values.year ?? (item ? String(item.year) : draft?.year),
     unitNumber: values.unitNumber ?? item?.unitNumber ?? draft?.unitNumber,
+    odometer: values.odometer ?? item?.odometer ?? draft?.odometer,
   });
   if (problem) return { error: problem };
   const fixed = applyCheckoutHeaderFix({
@@ -168,7 +179,122 @@ export async function fixQueuedCheckoutHeader(
   if (fixed.item?.dispatcherName || fixed.draft?.dispatcherName) {
     saveLastDispatcherName(fixed.item?.dispatcherName || fixed.draft?.dispatcherName || "");
   }
+  const reportId = fixed.item?.serverReportId ?? draft?.serverReportId;
+  if (reportId) {
+    await correctDriverCheckoutReport(
+      reportId,
+      driverCorrectionFromDraft({
+        dispatcherName: fixed.item?.dispatcherName ?? fixed.draft?.dispatcherName,
+        unitNumber: fixed.item?.unitNumber ?? fixed.draft?.unitNumber,
+        year: fixed.item?.year ?? fixed.draft?.year,
+        make: fixed.item?.make ?? fixed.draft?.make,
+        model: fixed.item?.model ?? fixed.draft?.model,
+        odometer: fixed.item?.odometer ?? fixed.draft?.odometer,
+        inspectionForm: fixed.item?.inspectionForm ?? fixed.draft?.inspectionForm,
+        signatureDataUrl: fixed.item?.signatureDataUrl ?? fixed.draft?.signatureDataUrl,
+      })
+    );
+  }
   return {};
+}
+
+/** Put a cleared draft back from the queued outbox copy so Fix this check can open it. */
+export async function restoreCheckoutDraftFromOutbox(
+  draftId: string,
+  driverId: string
+): Promise<CheckoutDraft | undefined> {
+  const existing = await getCheckoutDraft(draftId);
+  if (existing) return existing;
+  const items = await listCheckoutOutbox();
+  const item = items.find((row) => row.draftId === draftId);
+  if (!item) return undefined;
+  const draft = checkoutDraftFromOutbox(item, driverId);
+  await saveCheckoutDraft(draft);
+  return draft;
+}
+
+/** Load an unsent server check onto this phone so the driver can fix it. */
+export async function restoreCheckoutDraftFromServer(
+  reportId: string,
+  driverId: string
+): Promise<CheckoutDraft> {
+  const report =
+    (await fetchDriverCheckoutReport(reportId).catch(() => null)) ??
+    (await fetchCheckoutReport(reportId).catch(() => null));
+  if (!report) throw new Error("This check is no longer on the server.");
+  if (report.sentAt) throw new Error("This check was already sent. It cannot be changed.");
+  if (report.archivedAt) throw new Error("This check was discarded.");
+  const draft = checkoutDraftFromReport(report, driverId);
+  await saveCheckoutDraft(draft);
+  return draft;
+}
+
+/**
+ * Discard the driver's own unsent check: clear the phone copy and archive the
+ * matching server row. Sent checks and another driver's check are refused.
+ */
+export async function discardDriverUnsentCheck(input: {
+  outboxId?: string;
+  draftId?: string;
+  serverReportId?: string;
+}): Promise<number> {
+  const items = await listCheckoutOutbox();
+  const item =
+    (input.outboxId ? items.find((row) => row.id === input.outboxId) : undefined) ??
+    (input.draftId ? items.find((row) => row.draftId === input.draftId) : undefined) ??
+    (input.serverReportId
+      ? items.find((row) => row.serverReportId === input.serverReportId)
+      : undefined);
+  if (item && inFlight.has(item.id)) {
+    throw new Error("This check is uploading right now. Try again in a moment.");
+  }
+  const reportId = input.serverReportId ?? item?.serverReportId;
+  if (reportId) {
+    await discardDriverCheckoutReport(reportId);
+  }
+  if (item) await deleteCheckoutOutboxItem(item.id);
+  const draftId = input.draftId ?? item?.draftId;
+  if (draftId) await deleteCheckoutDraft(draftId);
+  console.info(
+    `[outbox] discarded item=${item?.id ?? "none"} server=${reportId ?? "none"} draft=${draftId ?? "none"}`
+  );
+  return getPendingSyncCount();
+}
+
+/** After the photo window closes, send this unsent check without the missing photos. */
+export async function sendCheckWithoutMissingPhotos(input: {
+  outboxId?: string;
+  draftId?: string;
+  serverReportId?: string;
+}): Promise<CheckoutReport> {
+  const items = await listCheckoutOutbox();
+  const item =
+    (input.outboxId ? items.find((row) => row.id === input.outboxId) : undefined) ??
+    (input.draftId ? items.find((row) => row.draftId === input.draftId) : undefined) ??
+    (input.serverReportId
+      ? items.find((row) => row.serverReportId === input.serverReportId)
+      : undefined);
+  let reportId = input.serverReportId ?? item?.serverReportId;
+  if (!reportId && item) {
+    await saveCheckoutOutboxItem(releaseOutboxForRetry(item, new Date().toISOString()));
+    await flushCheckoutOutbox();
+    const latest = await getCheckoutOutboxItem(item.id);
+    reportId = latest?.serverReportId;
+    if (!latest) {
+      throw new Error("This check already sent.");
+    }
+  }
+  if (!reportId) throw new Error("This check is not on the server yet. Finish sending first.");
+  const report = await markCheckoutSent(reportId, { withoutPhotos: true });
+  if (item) {
+    await deleteCheckoutOutboxItem(item.id);
+    await deleteCheckoutDraft(item.draftId);
+  }
+  await saveCheckoutReport({
+    ...report,
+    sentAt: report.sentAt || new Date().toISOString(),
+  });
+  return report;
 }
 
 /** Send waiting checks now. A stopped upload is released so Retry can try again. */
@@ -189,17 +315,28 @@ export async function retryCheckoutOutbox(): Promise<number> {
 export async function reconcileSentCheckoutOutbox(): Promise<void> {
   const items = await listCheckoutOutbox();
   if (!items.some((item) => item.serverReportId)) return;
-  const reports = await loadServerReportsForOutbox(items, fetchMyChecks, fetchCheckoutReport);
+  const reports = await loadServerReportsForOutbox(items, fetchMyChecks, async (id) => {
+    const own = await fetchDriverCheckoutReport(id).catch(() => null);
+    if (own) return own;
+    return fetchCheckoutReport(id);
+  });
   await removeSentOutboxItems(items, reports, {
     deleteOutbox: deleteCheckoutOutboxItem,
     deleteDraft: deleteCheckoutDraft,
     beforeDelete: async (item) => {
       const report = reports.find((row) => row.id === item.serverReportId);
-      if (!report?.sentAt) return;
-      await saveCheckoutReport({ ...report, sentAt: report.sentAt });
-      console.info(
-        `[outbox] reconciled sent item=${item.id} server=${item.serverReportId ?? "none"} unit=${item.unitNumber}`
-      );
+      if (report?.sentAt) {
+        await saveCheckoutReport({ ...report, sentAt: report.sentAt });
+        console.info(
+          `[outbox] reconciled sent item=${item.id} server=${item.serverReportId ?? "none"} unit=${item.unitNumber}`
+        );
+        return;
+      }
+      if (report?.archivedAt) {
+        console.info(
+          `[outbox] reconciled archived item=${item.id} server=${item.serverReportId ?? "none"} unit=${item.unitNumber}`
+        );
+      }
     },
   });
 }
@@ -322,8 +459,10 @@ export async function submitCheckoutFromDraft(input: {
   }
 
   const now = new Date().toISOString();
-  const key = idempotencyKeyForCheck(input.draftId, input.signedAt);
   const queued = await listCheckoutOutbox();
+  const existingForDraft = queued.find((row) => row.draftId === input.draftId);
+  const key = existingForDraft?.id ?? idempotencyKeyForCheck(input.draftId, input.signedAt);
+  const signedAt = existingForDraft?.signedAt || input.signedAt;
   for (const staleId of replacedOutboxIds(queued, input.draftId, key)) {
     await deleteCheckoutOutboxItem(staleId);
   }
@@ -344,12 +483,12 @@ export async function submitCheckoutFromDraft(input: {
     odometer: input.odometer,
     driverName: input.driverName,
     driverUserId: input.driverUserId,
-    capturedAt: input.signedAt || now,
+    capturedAt: signedAt || now,
     dispatcherName: input.dispatcherName,
     type: input.type,
     inspectionForm: input.inspectionForm,
     signatureDataUrl: input.signatureDataUrl,
-    signedAt: input.signedAt,
+    signedAt,
     photos,
     mileageConfirmed: input.mileageConfirmed,
     unitSticker: input.unitSticker,
@@ -361,6 +500,30 @@ export async function submitCheckoutFromDraft(input: {
 
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     return { state: "saved", pending: await getPendingSyncCount() };
+  }
+
+  const reportId = existingForDraft?.serverReportId ?? item.serverReportId;
+  if (reportId) {
+    const answersChanged = inspectionAnswersChanged(
+      existingForDraft?.inspectionForm,
+      input.inspectionForm
+    );
+    if (answersChanged && !input.signatureDataUrl) {
+      throw new Error("Sign again after changing the inspection answers.");
+    }
+    await correctDriverCheckoutReport(
+      reportId,
+      driverCorrectionFromDraft({
+        dispatcherName: input.dispatcherName,
+        unitNumber: input.unitNumber,
+        year: input.year,
+        make: input.make,
+        model: input.model,
+        odometer: input.odometer,
+        inspectionForm: input.inspectionForm,
+        signatureDataUrl: input.signatureDataUrl,
+      })
+    );
   }
 
   input.onProgress?.("Uploading", 35);

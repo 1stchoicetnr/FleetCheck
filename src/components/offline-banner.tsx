@@ -8,11 +8,12 @@ import { outboxHeadline, outboxLines } from "@/lib/outbox-summary";
 import { WifiOff } from "lucide-react";
 
 export function OfflineBanner() {
-  const { count, items, retry, retrying, online, clear } = usePendingSync();
+  const { count, items, retry, retrying, online, clear, discard } = usePendingSync();
   const { user, loading } = useAuth();
   const [open, setOpen] = useState(false);
   const [clearing, setClearing] = useState<string | null>(null);
   const [clearError, setClearError] = useState("");
+  const [confirmDiscard, setConfirmDiscard] = useState<string | null>(null);
 
   if (online && count === 0) return null;
 
@@ -33,6 +34,19 @@ export function OfflineBanner() {
       await clear(id);
     } catch (err) {
       setClearError(err instanceof Error ? err.message : "Could not clear this check.");
+    } finally {
+      setClearing(null);
+    }
+  }
+
+  async function onDiscard(id: string) {
+    setClearing(id);
+    setClearError("");
+    try {
+      await discard(id);
+      setConfirmDiscard(null);
+    } catch (err) {
+      setClearError(err instanceof Error ? err.message : "Could not discard this check.");
     } finally {
       setClearing(null);
     }
@@ -110,6 +124,39 @@ export function OfflineBanner() {
                 >
                   {clearing === line.id ? "Clearing…" : "Clear this check"}
                 </button>
+              )}
+              {line.canDiscard && confirmDiscard !== line.id && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDiscard(line.id)}
+                  disabled={clearing === line.id}
+                  className="mt-2 min-h-9 rounded-md border border-red-700 px-2 text-xs font-bold text-red-800 disabled:opacity-60"
+                >
+                  Discard
+                </button>
+              )}
+              {line.canDiscard && confirmDiscard === line.id && (
+                <div className="mt-2 space-y-2">
+                  <p className="text-xs">
+                    Discard this unsent check? Photos on this phone will be lost, and the office
+                    copy will be archived. A check that already sent cannot be discarded.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void onDiscard(line.id)}
+                    disabled={clearing === line.id}
+                    className="mr-2 min-h-9 rounded-md bg-red-700 px-2 text-xs font-bold text-white disabled:opacity-60"
+                  >
+                    {clearing === line.id ? "Discarding…" : "Yes, discard this check"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDiscard(null)}
+                    className="min-h-9 rounded-md border border-amber-700 px-2 text-xs font-bold"
+                  >
+                    Keep check
+                  </button>
+                </div>
               )}
             </li>
           ))}

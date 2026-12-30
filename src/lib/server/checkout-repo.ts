@@ -779,6 +779,11 @@ export async function getReport(orgId: string, id: string): Promise<CheckoutRepo
   return mode === "postgres" ? pgGetReport(orgId, id) : localGetReport(id);
 }
 
+export async function saveReport(orgId: string, report: CheckoutReport): Promise<CheckoutReport> {
+  const mode = assertConfigured();
+  return mode === "postgres" ? pgPutReport(orgId, report) : localPutReport(report);
+}
+
 export async function moveReportToVehicle(
   orgId: string,
   input: {

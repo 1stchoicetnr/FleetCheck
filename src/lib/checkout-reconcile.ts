@@ -8,17 +8,23 @@
 export interface ServerCheckStatus {
   id: string;
   sentAt?: string | null;
+  archivedAt?: string | null;
+}
+
+/** Sent or Office-archived server rows both leave the phone. */
+export function serverCheckClearsOutbox(report: ServerCheckStatus): boolean {
+  return Boolean(report.sentAt || report.archivedAt);
 }
 
 export function reconcileOutboxWithServer<T extends { id: string; serverReportId?: string }>(
   items: T[],
   serverReports: ServerCheckStatus[]
 ): { keep: T[]; remove: T[] } {
-  const sent = new Set(
-    serverReports.filter((report) => Boolean(report.sentAt)).map((report) => report.id)
+  const cleared = new Set(
+    serverReports.filter((report) => serverCheckClearsOutbox(report)).map((report) => report.id)
   );
   const remove = items.filter(
-    (item) => Boolean(item.serverReportId && sent.has(item.serverReportId))
+    (item) => Boolean(item.serverReportId && cleared.has(item.serverReportId))
   );
   const removeIds = new Set(remove.map((item) => item.id));
   return {
@@ -57,7 +63,7 @@ export async function loadServerReportsForOutbox<T extends ServerCheckStatus>(
   return [...byId.values()];
 }
 
-/** Delete each outbox row whose server report is already sent, and its draft. */
+/** Delete each outbox row whose server report is already sent or archived, and its draft. */
 export async function removeSentOutboxItems<
   T extends { id: string; draftId?: string; serverReportId?: string },
 >(

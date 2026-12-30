@@ -37,7 +37,7 @@ export function FailedCheckHeaderFix({
           id={`header-fix-${field}`}
           label={headerFixFieldLabel(field)}
           value={values[field] == null ? "" : String(values[field])}
-          inputMode={field === "year" ? "numeric" : undefined}
+          inputMode={field === "year" || field === "odometer" ? "numeric" : undefined}
           autoComplete="off"
           placeholder={
             field === "dispatcherName" ? "Who is dispatching right now?" : undefined
