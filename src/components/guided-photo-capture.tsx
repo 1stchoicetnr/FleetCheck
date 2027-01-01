@@ -15,7 +15,10 @@ import { isUsableImageDataUrl, MAX_QUEUED_PHOTO_CHARS } from "@/lib/canvas-safe"
 import { LiveCameraFrame } from "./live-camera-frame";
 import { NativeCameraField } from "./native-camera-field";
 import { CameraFallbackNotice } from "./camera-fallback-notice";
-import type { CameraStartFailure } from "@/lib/camera-access";
+import {
+  markCameraPermissionDenied,
+  type CameraStartFailure,
+} from "@/lib/camera-access";
 import {
   PHOTO_ANGLES,
   PhotoAngle,
@@ -283,7 +286,7 @@ export function GuidedPhotoCapture({
         setPickError("Could not save that photo. Take it again.");
         return;
       }
-      const issue = await readPhotoQuality(compressed);
+      const issue = await readPhotoQuality(compressed, current.angle);
       if (isBlockingPhotoIssue(issue) && issue) {
         setQualityNote("");
         setOverrideOpen(false);
@@ -295,8 +298,9 @@ export function GuidedPhotoCapture({
         });
         return;
       }
-      // Registration and insurance stay required, but white paper often looks
-      // washed out to the glare check. Dark, blank, and blurry shots still block.
+      // Glare nags are off: white paper, LCD dashes, and sunlit cabins trip the
+      // bright-pixel check even when the photo is readable. Dark, blank, and
+      // blurry shots still block, with softer odometer thresholds.
       const glare =
         needsSharpPhoto(current.angle) && issue === "glare" ? issue : null;
       if (current.angle === "odometer_fuel") {
@@ -391,6 +395,7 @@ export function GuidedPhotoCapture({
   };
 
   const switchToPhoneCamera = (reason: CameraStartFailure) => {
+    if (reason === "denied") markCameraPermissionDenied();
     setCameraFailReason(reason);
     setCameraOff(true);
   };
@@ -925,7 +930,10 @@ function PriorDriverPhoto({
   );
 }
 
-async function readPhotoQuality(dataUrl: string): Promise<PhotoQualityIssue | null> {
+async function readPhotoQuality(
+  dataUrl: string,
+  angle: PhotoAngle
+): Promise<PhotoQualityIssue | null> {
   if (typeof document === "undefined") return null;
   const image = new Image();
   await new Promise<void>((resolve, reject) => {
@@ -945,7 +953,7 @@ async function readPhotoQuality(dataUrl: string): Promise<PhotoQualityIssue | nu
   if (!context) return null;
   context.drawImage(image, 0, 0, width, height);
   const data = context.getImageData(0, 0, width, height);
-  return photoQualityIssue(data.data, width, height);
+  return photoQualityIssue(data.data, width, height, angle);
 }
 
 /** Known damage on this slot: show it and require Same as before / New damage. */
