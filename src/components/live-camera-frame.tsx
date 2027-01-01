@@ -9,10 +9,12 @@ import { primaryButtonClass } from "@/lib/button-styles";
 import { releaseCanvas } from "@/lib/canvas-safe";
 import {
   classifyCameraStartError,
+  clearCameraPermissionDenied,
   LIVE_CAMERA_START_TIMEOUT_MS,
   LIVE_CAPTURE_NO_FRAME,
   LIVE_CAPTURE_SAVE_FAILED,
   liveCaptureProblem,
+  markCameraPermissionDenied,
   type CameraStartFailure,
 } from "@/lib/camera-access";
 
@@ -86,6 +88,7 @@ export function LiveCameraFrame({
         if (cancelled) return;
         started = true;
         window.clearTimeout(timeoutId);
+        clearCameraPermissionDenied();
         setReady(true);
         setCaptureError("");
         const onTrackLost = () => loseCamera("ended");
@@ -94,7 +97,9 @@ export function LiveCameraFrame({
         }
         video.addEventListener("error", onTrackLost);
       } catch (error) {
-        loseCamera(classifyCameraStartError(error));
+        const reason = classifyCameraStartError(error);
+        if (reason === "denied") markCameraPermissionDenied();
+        loseCamera(reason);
       }
     }
 

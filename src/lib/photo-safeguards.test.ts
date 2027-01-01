@@ -39,6 +39,8 @@ test("dark, blank, and blurry photos are rejected", () => {
     return [v, v, v];
   });
   assert.equal(photoQualityIssue(blur, 16, 16), "blur");
+  assert.equal(photoQualityIssue(dark, 16, 16, "front"), "dark");
+  assert.equal(photoQualityIssue(blur, 16, 16, "rear"), "blur");
 });
 
 test("the odometer photo has to match the full typed mileage", () => {

@@ -106,12 +106,13 @@ export function isBlockingPhotoIssue(issue: PhotoQualityIssue | null): boolean {
 }
 
 /**
- * Odometer shots also reject glare unless the driver explains it.
- * Registration and insurance cards are white paper, so they regularly trip the
- * bright-pixel glare threshold even when the date, VIN, and dates are readable.
+ * Glare nags are off for every slot. White paper, glowing LCD dashes, white
+ * gauge faces, and sunlit steering wheels regularly trip the 12% bright-pixel
+ * check even when the photo is readable.
  */
 export function needsSharpPhoto(angle: PhotoAngle): boolean {
-  return angle === "odometer_fuel";
+  void angle;
+  return false;
 }
 
 /**
@@ -120,11 +121,17 @@ export function needsSharpPhoto(angle: PhotoAngle): boolean {
  */
 const BLANK_STDDEV = 8;
 const DARK_MEAN = 18;
+/** Lens covered / all-black dash frames. Moderate cabin darkness stays usable. */
+const ODOMETER_PITCH_BLACK_MEAN = 8;
+const BLUR_VARIANCE = 80;
+/** Mild cabin blur around a lit odometer should not bounce the driver. */
+const ODOMETER_BLUR_VARIANCE = 28;
 
 export function photoQualityIssue(
   pixels: Uint8ClampedArray,
   width: number,
-  height: number
+  height: number,
+  angle?: PhotoAngle
 ): PhotoQualityIssue | null {
   if (width < 3 || height < 3 || pixels.length < width * height * 4) return "blank";
   const gray = new Float64Array(width * height);
@@ -143,9 +150,10 @@ export function photoQualityIssue(
   }
   const mean = sum / count;
   const stddev = Math.sqrt(Math.max(0, sumSq / count - mean * mean));
+  const odometer = angle === "odometer_fuel";
   if (stddev < BLANK_STDDEV) return "blank";
-  if (mean < DARK_MEAN) return "dark";
-  if (bright / count >= 0.12) return "glare";
+  if (mean < (odometer ? ODOMETER_PITCH_BLACK_MEAN : DARK_MEAN)) return "dark";
+  if (!odometer && bright / count >= 0.12) return "glare";
 
   let lapSum = 0;
   let lapSumSq = 0;
@@ -167,7 +175,7 @@ export function photoQualityIssue(
   if (samples === 0) return "blur";
   const lapMean = lapSum / samples;
   const variance = lapSumSq / samples - lapMean * lapMean;
-  if (variance < 80) return "blur";
+  if (variance < (odometer ? ODOMETER_BLUR_VARIANCE : BLUR_VARIANCE)) return "blur";
   return null;
 }
 
